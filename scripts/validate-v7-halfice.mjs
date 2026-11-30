@@ -340,7 +340,10 @@ console.log("V7.1.29 left/right Half Ice goalie numerals and optional badges ver
  const scriptEnd=app.indexOf("\n</script>",boot);
  assert.ok(firstInit>0&&overlay>firstInit&&boot>overlay&&scriptEnd>boot,
   "The first-frame refresh must run after init and the final goalie renderer");
- const source=app.slice(boot,scriptEnd);
+ const startupCall="\nv725RefreshInitialHalfIce();";
+ const startupEnd=app.indexOf(startupCall,boot);
+ assert.ok(startupEnd>boot&&startupEnd<scriptEnd,"Startup repaint call must be present");
+ const source=app.slice(boot,startupEnd+startupCall.length);
  for(const side of ["left","right"]){
   const calls=[],ctx={window:{__BOTD_READY:true},
    state:{view:"half",halfSide:side},ui:{playhead:3.5},
