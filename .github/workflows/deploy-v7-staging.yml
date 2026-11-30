@@ -4,7 +4,7 @@ run-name: V7 staging deployment (${{ github.sha }})
 on:
   push:
     branches:
-      - feature/v7-multiple-pucks
+      - feature/v7-timeline-range-trim
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   deploy-staging:
-    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/feature/v7-multiple-pucks'
+    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/feature/v7-timeline-range-trim'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
