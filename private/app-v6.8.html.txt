@@ -1890,16 +1890,38 @@ function builtInPlays(){
  plays.push(makePlay("v5_box1","Half Ice — Box + 1 Defensive-Zone Coverage","HALF ICE","Four defenders protect the slot while the pressure player rotates to the puck.","half",10,box,[mkMove("B_1",0,4,[[210,260],[180,225],[215,190],[255,215]]),mkMove("B_2",0,4,[[300,300],[280,255],[300,220],[325,245]]),mkMove("B_3",0,4,[[390,260],[420,225],[385,190],[345,215]]),mkMove("B_13",0,4,[[245,365],[230,330],[245,300]]),mkMove("B_14",0,4,[[355,365],[370,330],[355,300]]),mkMove("A_1",0,4,[[160,240],[135,210],[170,180]]),mkMove("A_2",0,4,[[300,190],[300,150],[300,120]])],[mkEvent("possess",0,{targetId:"A_1"}),mkEvent("pass",2.4,{targetId:"A_2",speed:6,sauce:false,ignoreDefense:false})],{x:160,y:240}));
  return plays
 }
+/* Portable team and roster context. Legacy plays without this data use the current roster. */
+function v7PortableRoster(source){
+  if(!Array.isArray(source?.teams)||!Array.isArray(source?.rosters?.A)||!Array.isArray(source?.rosters?.B))return null;
+  const color=(value,fallback=null)=>typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value)?value.toUpperCase():fallback;
+  const teams=["A","B"].map(id=>{
+    const raw=source.teams.find(team=>team?.id===id),defaults=TEAM_DEFAULTS.find(team=>team.id===id);
+    if(!raw)throw new Error("Saved play is missing team "+id+".");
+    return {id,name:typeof raw.name==="string"?raw.name:defaults.name,primary:color(raw.primary,defaults.primary),trim:color(raw.trim,defaults.trim),attack:raw.attack==="left"||raw.attack==="right"?raw.attack:defaults.attack,numberOverride:color(raw.numberOverride)};
+  });
+  const ids=new Set(),rosters={A:[],B:[]};
+  for(const teamId of ["A","B"])for(const raw of source.rosters[teamId]){
+    if(!raw||typeof raw.id!=="string"||!/^[a-zA-Z0-9_-]+$/.test(raw.id)||ids.has(raw.id))throw new Error("Saved play contains an invalid or duplicate player identifier.");
+    ids.add(raw.id);
+    const role=["skater","goalie","coach","manager"].includes(raw.role)?raw.role:"skater";
+    const position=role==="goalie"?"G":role==="coach"?"COACH":role==="manager"?"MANAGER":["LW","C","RW","LD","RD","F1","F2","F3"].includes(raw.position)?raw.position:"C";
+    const glow=raw.glow||{},num=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
+    rosters[teamId].push({id:raw.id,teamId,name:typeof raw.name==="string"?raw.name:"",number:role==="coach"||role==="manager"?"":String(raw.number??""),role,position,line:role==="skater"?num(raw.line,1,0,99):0,hand:raw.hand==="LH"?"LH":"RH",captain:raw.captain===true,alternate:raw.alternate===true,primaryOverride:color(raw.primaryOverride),trimOverride:color(raw.trimOverride),numberOverride:color(raw.numberOverride),glow:{enabled:glow.enabled===true,color:color(glow.color),brightness:num(glow.brightness,65,10,100),blink:glow.blink!==false,rate:num(glow.rate,1.2,.25,4)}});
+  }
+  return {teams,rosters}
+}
 function loadPlay(play){
+  const portable=v7PortableRoster(play);
   v7CloudResetActive();
   pushHistory();stopPlayback();
+  if(portable){state.teams=portable.teams;state.rosters=portable.rosters}
   if(Array.isArray(play?.variations)&&play.variations.length){state.variations=play.variations.map((v,i)=>normalizeVariation(v,i,play));state.activeVariationId=state.variations.some(v=>v.id===play.activeVariationId)?play.activeVariationId:state.variations[0].id;applyVariation(state.variations.find(v=>v.id===state.activeVariationId))}
   else{
     state.view=play.view==="half"?"half":"whole";state.onIce=deepClone(play.onIce||{});state.puckStart=deepClone(play.puckStart||{x:500,y:300});state.timeline=normalizeTimelineData(play.timeline||{duration:play.duration,movements:play.movements,puckTakes:play.puckTakes,activeTakeId:play.puckTakes?.[0]?.id});state.drawings=deepClone(play.drawings||[]);const id=uid("option");state.activeVariationId=id;state.variations=[captureVariationFromStateLike(state,id,"Option 1")]
   }
   ui.playhead=0;ui.selectedType=null;ui.selectedId=null;ui.reuseRange={start:null,end:null};renderAll();scheduleSave();toast(`Loaded ${play.name}`)
 }
-function snapshotPlay(name){syncActiveVariation();return{id:uid("userplay"),name,tag:"MY PLAY",description:`Saved from BOTD Hockey Coaching Aid v${APP_VERSION}.`,view:state.view,duration:state.timeline.duration,onIce:deepClone(state.onIce),puckStart:deepClone(state.puckStart),movements:deepClone(state.timeline.movements),puckTakes:deepClone(state.timeline.puckTakes),timeline:deepClone(state.timeline),drawings:deepClone(state.drawings),variations:deepClone(state.variations),activeVariationId:state.activeVariationId,savedAt:new Date().toISOString()}}
+function snapshotPlay(name){syncActiveVariation();return{id:uid("userplay"),...v7PortableRoster(state),name,tag:"MY PLAY",description:`Saved from BOTD Hockey Coaching Aid v${APP_VERSION}.`,view:state.view,duration:state.timeline.duration,onIce:deepClone(state.onIce),puckStart:deepClone(state.puckStart),movements:deepClone(state.timeline.movements),puckTakes:deepClone(state.timeline.puckTakes),timeline:deepClone(state.timeline),drawings:deepClone(state.drawings),variations:deepClone(state.variations),activeVariationId:state.activeVariationId,savedAt:new Date().toISOString()}}
 const BUILTINS=builtInPlays();
 ui.puckOptions={passSpeed:7,sauce:false,passIgnore:true,shotPower:7,shotIgnore:false};
 function svgEl(name,attrs={}){const el=document.createElementNS("http://www.w3.org/2000/svg",name);for(const[k,v]of Object.entries(attrs)){if(v!==null&&v!==undefined)el.setAttribute(k,String(v))}return el}
@@ -6676,6 +6698,7 @@ applyVariation=function(option){
 const snapshotV682ForV7=snapshot;
 snapshot=function(){
   const data=JSON.parse(snapshotV682ForV7());
+  Object.assign(data,v7PortableRoster(state));
   data.platform=v7NormalizePlatformMeta(state.platform);
   data.ice=v7NormalizeIce(state.ice);
   data.equipment=v7NormalizeEquipmentList(state.equipment);

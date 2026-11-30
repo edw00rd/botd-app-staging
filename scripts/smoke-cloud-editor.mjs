@@ -77,3 +77,28 @@ const changed=await runSave({existing:true});assert.equal(changed.calls[0].metho
 const offline=await runSave({fail:true});assert.equal(offline.ok,false);assert.equal(offline.local.length,1);assert.ok(!offline.events.includes("clear"));assert.ok(offline.events.some(x=>x.startsWith("Saved locally only")));
 const full=await runSave({fail:true,backup:false});assert.ok(full.events.includes("download"));assert.ok(!full.events.some(x=>x.startsWith("Saved to Cloud:")));
 console.log("Unified Save Play recovery and cloud confirmation tests passed.");
+
+// A saved play must carry the team/roster appearance to a different browser.
+const rosterStart=script.indexOf("function v7PortableRoster(source){");
+const rosterEnd=script.indexOf("\nfunction loadPlay(play){",rosterStart);
+assert.ok(rosterStart>=0&&rosterEnd>rosterStart);
+const serializerStart=script.indexOf("function snapshotPlay(name){");
+const serializerEnd=script.indexOf("\nconst BUILTINS=",serializerStart);
+const loadStart=rosterEnd+1,loadEnd=serializerStart;
+const teams=[{id:"A",name:"Black",primary:"#111111",trim:"#FFFFFF",attack:"right",numberOverride:"#FFFF00"},{id:"B",name:"Yellow",primary:"#FFFF00",trim:"#111111",attack:"left",numberOverride:"#000000"}];
+const rosters={A:[{id:"custom_A",name:"Coach",role:"coach",number:"7",primaryOverride:"#FF0000",numberOverride:"#123456"},{id:"A_1",name:"Skater",role:"skater",number:"42",position:"LW",numberOverride:null}],B:[{id:"B_1",name:"Other",role:"skater",number:"8",position:"RW",numberOverride:"#ABCDEF"}]};
+const source={teams,rosters,view:"whole",timeline:{duration:12,movements:[],puckTakes:[]},onIce:{custom_A:{x:10,y:20}},puckStart:{x:50,y:60},drawings:[],variations:[],activeVariationId:null};
+const clone=v=>JSON.parse(JSON.stringify(v));
+const destination={teams:clone(teams).map(t=>({...t,numberOverride:"#FFFFFF"})),rosters:{A:[],B:[]},view:"whole"};
+const setup={TEAM_DEFAULTS:clone(teams),state:source,syncActiveVariation:()=>{},uid:()=>"test",APP_VERSION:"6.8.2",deepClone:clone,v7CloudResetActive:()=>{},pushHistory:()=>{},stopPlayback:()=>{},normalizeTimelineData:v=>v,captureVariationFromStateLike:()=>({}),ui:{},renderAll:()=>{},scheduleSave:()=>{},toast:()=>{}};
+vm.runInNewContext(script.slice(rosterStart,rosterEnd)+"\n"+script.slice(loadStart,loadEnd)+"\n"+script.slice(serializerStart,serializerEnd),setup,{timeout:1000});
+const serialized=clone(setup.snapshotPlay("Color test"));
+assert.equal(serialized.teams[0].numberOverride,"#FFFF00");assert.equal(serialized.teams[1].numberOverride,"#000000");
+assert.equal(serialized.rosters.B[0].numberOverride,"#ABCDEF");assert.equal(serialized.rosters.A[0].number,"");
+assert.equal(serialized.rosters.A[1].numberOverride,null);assert.equal(serialized.rosters.A[1].number,"42");
+setup.state=destination;setup.loadPlay(serialized);
+assert.equal(destination.teams[0].numberOverride,"#FFFF00");assert.equal(destination.teams[1].numberOverride,"#000000");
+assert.equal(destination.rosters.B[0].numberOverride,"#ABCDEF");assert.equal(destination.rosters.A[0].id,"custom_A");
+const legacy=clone(serialized);delete legacy.teams;delete legacy.rosters;const retained=destination.rosters;setup.loadPlay(legacy);assert.equal(destination.rosters,retained);
+assert.throws(()=>setup.v7PortableRoster({...source,rosters:{A:[{id:'bad" id'}],B:[]}}),/invalid or duplicate/);
+console.log("Cross-device team and roster appearance round trip passed.");

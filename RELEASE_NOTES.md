@@ -359,3 +359,7 @@ Protected editor SHA-256: `663990061e69202a6c777d744be1e322f03f846b7c584539af56e
 - Header Save Play and the cloud library Save Play now share the authenticated cloud save path. The first save creates My Playbook if none exists.
 - Save As creates a new copy. Existing cloud plays use revision-checked updates. An independently stored browser recovery snapshot is retained on failure and loaded into Local Plays & Recovery on startup; if browser storage is unavailable, a JSON recovery download is requested. A cloud save confirmation requires a valid server response.
 - No database or production changes. Live cross-device acceptance is required.
+
+## Cross-device team and roster colors — November 30, 2026
+
+Saved plays now include team colors, team number-color overrides, player roster identities, per-player color overrides, numbers, positions and glow defaults. Loading a portable play restores those fields before rendering; older plays without the fields retain the current roster. Existing cloud plays need to be saved again on the source device to capture previously omitted settings. Undo history includes team and roster context. No DB schema or Production changes.

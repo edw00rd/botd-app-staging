@@ -4,6 +4,10 @@ Copyright © 2026 FENRIR LLC. All rights reserved.
 
 **Staging UI milestone: V7.1.30 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
 
+## Cross-device team and roster colors — November 30, 2026
+
+Saved plays now include team colors, team number-color overrides, player roster identities, per-player color overrides, numbers, positions and glow defaults. Loading a portable play restores those fields before rendering; older plays without the fields retain the current roster. Existing cloud plays need to be saved again on the source device to capture previously omitted settings. Undo history includes team and roster context. No DB schema or Production changes.
+
 ## Cloud save reliability — November 30, 2026
 
 - Header Save Play and the cloud library Save Play now share the authenticated cloud save path. The first save creates My Playbook if none exists.
