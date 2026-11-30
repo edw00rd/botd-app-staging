@@ -2297,6 +2297,25 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   const rpc = (name, body) => cloudDb(env, session.accessToken, `rpc/${name}`,
     { method: "POST", body }, deps);
 
+  if (path === "/api/cloud/team-profile") {
+    if (request.method === "GET") {
+      const rows = await query("botd_team_profiles", {
+        select: "profile,revision", owner_id: `eq.${session.user.id}`, limit:"1",
+      });
+      return reply({ok:true,profile:rows?.[0]||null});
+    }
+    if (request.method === "PUT") {
+      const body=await cloudBody(request,deps.AppError);
+      const revision=body.expectedRevision;
+      if(!Number.isSafeInteger(revision)||revision<0)throw new deps.AppError(400,"invalid_revision","A valid expected profile revision is required.");
+      const profile=body.profile;
+      if(!profile||!Array.isArray(profile.teams)||profile.teams.length!==2||!Array.isArray(profile.rosters?.A)||!Array.isArray(profile.rosters?.B)||new TextEncoder().encode(JSON.stringify(profile)).length>120000)throw new deps.AppError(400,"invalid_profile","Invalid or oversized team profile.");
+      const rows=await rpc("botd_save_team_profile",{p_profile:profile,p_expected_revision:revision});
+      if(!Array.isArray(rows)||!rows.length)throw new deps.AppError(409,"revision_conflict","Your team profile changed on another device.");
+      return reply({ok:true,revision:rows[0].revision});
+    }
+  }
+
   if (path === "/api/cloud/playbooks") {
     if (request.method === "GET") {
       const rows = await query("botd_playbooks", {

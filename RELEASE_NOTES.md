@@ -363,3 +363,9 @@ Protected editor SHA-256: `663990061e69202a6c777d744be1e322f03f846b7c584539af56e
 ## Cross-device team and roster colors — November 30, 2026
 
 Saved plays now include team colors, team number-color overrides, player roster identities, per-player color overrides, numbers, positions and glow defaults. Loading a portable play restores those fields before rendering; older plays without the fields retain the current roster. Existing cloud plays need to be saved again on the source device to capture previously omitted settings. Undo history includes team and roster context. No DB schema or Production changes.
+
+## Separate team profiles and neutral tactical plays — November 30, 2026
+
+- Account-level active two-side team profile stored in Staging Supabase; save/load in Teams & Rink, startup pull, revision conflict protection, local backup before replacing existing settings. No automatic upload on login.
+- Saved play JSON uses neutral actor slots with team side, role, position and line. Loading resolves them to the receiving roster; insufficient roster capacity produces neutral temporary actors that are excluded from profile saves. Previously embedded personal roster/color fields are ignored and stripped on subsequent saves/copies. No destructive rewrite of existing cloud records.
+- Multiple named team profiles, automatic profile push, and community publishing remain future work. Staging only.

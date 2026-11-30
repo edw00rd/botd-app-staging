@@ -28,6 +28,8 @@ try {
     if(name==="botd_playbook_entries")return Response.json([{play_id:playId,sort_order:0,botd_plays:{id:playId,title:"Forecheck",revision:1}}]);
     if(name==="botd_plays")return Response.json([{id:playId,title:"Forecheck",revision:1,content:{name:"Forecheck",timeline:{movements:[]}}}]);
     if(name==="botd_teams")return Response.json([]);
+    if(name==="botd_team_profiles")return Response.json([{profile:{teams:[],rosters:{A:[],B:[]}},revision:1}]);
+    if(name==="botd_save_team_profile")return Response.json(stale?[]:[{revision:2}]);
     if(name==="botd_cloud_create_play")return Response.json([{play_id:playId,revision:1}]);
     if(name==="botd_cloud_update_play")return Response.json(stale?[]:[{play_id:playId,revision:2}]);
     throw new Error("Unexpected Supabase call: "+u.pathname);
@@ -79,7 +81,11 @@ try {
   });
   assert.equal((await revised.json()).play.revision,2);
   assert.equal(calls.at(-1).body.p_expected_revision,1);
+  const profile=await call("GET","/api/cloud/team-profile");assert.equal((await profile.json()).profile.revision,1);assert.ok(calls.at(-1).params.includes(uid));
+  const payload={teams:[{id:"A"},{id:"B"}],rosters:{A:[],B:[]}};
+  const profileSaved=await call("PUT","/api/cloud/team-profile",{profile:payload,expectedRevision:1});assert.equal((await profileSaved.json()).revision,2);assert.equal(calls.at(-1).body.p_expected_revision,1);
   stale=true;
+  await rejection(()=>call("PUT","/api/cloud/team-profile",{profile:payload,expectedRevision:1}),409,"revision_conflict");
   await rejection(()=>call("PUT",`/api/cloud/plays/${playId}`,{
     title:"Stale edit",expectedRevision:1,content:{name:"Stale"}
   }),409,"revision_conflict");

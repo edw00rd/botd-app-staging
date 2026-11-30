@@ -1041,7 +1041,7 @@ body.v682-glow-range-dragging .v63-glow-editor input[type="range"][data-v61-glow
     </nav>
     <div class="drawer-scroll">
       <section class="tab-panel active" id="tab-teams">
-        <div class="section-card"><h3>Teams &amp; Rink</h3><p class="help">Edit team identities and colors. Players inherit their team colors unless an individual override is set.</p><div id="teamCards"></div></div>
+        <div class="section-card"><h3>Teams &amp; Rink</h3><p class="help">Edit team identities and colors. Players inherit their team colors unless an individual override is set.</p><div id="teamCards"></div><div class="button-row" style="margin-top:8px"><button class="btn small primary" id="v7TeamProfileSave" type="button">Save Team Profile</button><button class="btn small" id="v7TeamProfileLoad" type="button">Load Team Profile</button></div><p id="v7TeamProfileStatus" class="help" role="status" aria-live="polite">Team profiles are separate from plays.</p></div>
       </section>
       <section class="tab-panel" id="tab-roster">
         <div class="section-card"><h3>Roster</h3><p class="help">Bench order follows forward lines, defense pairs, goalies, then staff. Select a bench token to place it on the ice.</p><div class="roster-toolbar"><select id="rosterTeamSelect"><option value="A">DAWGS</option><option value="B">FLAMINGOS</option></select><input id="rosterSearch" type="text" placeholder="Search roster"></div><button class="btn small" id="addRosterBtn">+ Add player</button><div class="roster-list" id="rosterList"></div></div>
@@ -1910,18 +1910,74 @@ function v7PortableRoster(source){
   }
   return {teams,rosters}
 }
+/* Portable tactics: stable anonymous actor slots, not personal roster identities. */
+function v7ActorRefs(value,known){
+  const refs=new Set(),isActor=id=>typeof id==="string"&&(known.has(id)||/^[AB]_(?:[0-9]+|player_[a-z0-9_-]+|actor_[a-z0-9_-]+)$/i.test(id));
+  function scan(node){
+    if(!node||typeof node!=="object")return;
+    if(Array.isArray(node)){node.forEach(scan);return}
+    for(const [key,child] of Object.entries(node)){
+      if(key==="onIce"&&child&&typeof child==="object")for(const id of Object.keys(child))if(isActor(id))refs.add(id);
+      if(["playerId","targetId","holder","holderId","sourceId","receiverId","passerId","possessorId","ownerId","actorId"].includes(key)&&isActor(child))refs.add(child);
+      scan(child)
+    }
+  }
+  scan(value);return refs
+}
+function v7RewriteActors(value,map){
+  if(Array.isArray(value))return value.map(item=>v7RewriteActors(item,map));
+  if(!value||typeof value!=="object")return value;
+  return Object.fromEntries(Object.entries(value).map(([key,child])=>{
+    if(key==="onIce"&&child&&typeof child==="object")return [key,Object.fromEntries(Object.entries(child).map(([id,point])=>[map.get(id)||id,v7RewriteActors(point,map)]))];
+    if(["playerId","targetId","holder","holderId","sourceId","receiverId","passerId","possessorId","ownerId","actorId"].includes(key)&&map.has(child))return [key,map.get(child)];
+    return [key,v7RewriteActors(child,map)]
+  }))
+}
+function v7ActorDescriptor(id,raw){
+  const teamId=raw?.teamId==="B"||(!raw?.teamId&&id.startsWith("B_"))?"B":"A";
+  const ordinal=/^[AB]_(\d+)$/.exec(id),n=ordinal?Number(ordinal[1]):0;
+  const role=["skater","goalie","coach","manager"].includes(raw?.role)?raw.role:n===19||n===20?"goalie":n===21?"coach":n===22?"manager":"skater";
+  const pos=raw?.position||(["LW","C","RW","LW","C","RW","LW","C","RW","LW","C","RW","LD","RD","LD","RD","LD","RD"][n-1]);
+  const position=role==="goalie"?"G":role==="coach"?"COACH":role==="manager"?"MANAGER":["LW","C","RW","LD","RD","F1","F2","F3"].includes(pos)?pos:"C";
+  return {teamId,role,position,line:role==="skater"&&Number.isFinite(Number(raw?.line))?Math.max(0,Math.min(99,Number(raw.line))):role==="skater"&&n>0&&n<=18?(n<=12?Math.ceil(n/3):Math.ceil((n-12)/2)):0}
+}
+function v7NeutralPlay(input,profile){
+  const play=deepClone(input),embedded=play.rosters;
+  const roster=[...(embedded?.A||profile?.rosters?.A||[]),...(embedded?.B||profile?.rosters?.B||[])];
+  const source=new Map(roster.filter(p=>p&&typeof p.id==="string").map(p=>[p.id,p]));
+  const supplied=new Map((Array.isArray(play.actorSlots)?play.actorSlots:[]).filter(p=>p&&typeof p.id==="string").map(p=>[p.id,p]));
+  for(const [id,p] of supplied)source.set(id,p);
+  delete play.teams;delete play.rosters;delete play.actorSlots;
+  const refs=v7ActorRefs(play,source),map=new Map(),slots=[],counts={A:0,B:0};
+  // Roster order is the stable tie-breaker for identical tactical roles.
+  const ordered=[...source.keys()].filter(id=>refs.has(id));for(const id of refs)if(!source.has(id))ordered.push(id);
+  for(const id of ordered){const actor=v7ActorDescriptor(id,source.get(id));const neutral=actor.teamId+"_actor_"+(++counts[actor.teamId]);map.set(id,neutral);slots.push({id:neutral,...actor})}
+  const result=v7RewriteActors(play,map);result.actorSlots=slots;return result
+}
+function v7BindPlay(input,profile){
+  const play=v7NeutralPlay(input,profile),map=new Map(),used=new Set();
+  for(const slot of play.actorSlots){
+    const roster=profile.rosters[slot.teamId],candidates=roster.filter(p=>p.role===slot.role&&!used.has(p.id));
+    const real=candidates.filter(p=>!p.botdTemporaryActor),pool=real.length?real:candidates;
+    let player=pool.find(p=>p.position===slot.position&&Number(p.line)===slot.line)||pool.find(p=>p.position===slot.position)||pool[0];
+    if(!player){
+      player={id:uid(slot.teamId+"_player"),teamId:slot.teamId,name:slot.role==="skater"?"Player "+(roster.length+1):slot.role==="goalie"?"Goalie":slot.role==="coach"?"Coach":"Manager",number:"",role:slot.role,position:slot.position,line:slot.line,hand:"RH",captain:false,alternate:false,primaryOverride:null,trimOverride:null,numberOverride:null,glow:{enabled:false,color:null,brightness:65,blink:true,rate:1.2},botdTemporaryActor:true};
+      roster.push(player)
+    }
+    used.add(player.id);map.set(slot.id,player.id)
+  }
+  delete play.actorSlots;return v7RewriteActors(play,map)
+}
 function loadPlay(play){
-  const portable=v7PortableRoster(play);
   v7CloudResetActive();
   pushHistory();stopPlayback();
-  if(portable){state.teams=portable.teams;state.rosters=portable.rosters}
   if(Array.isArray(play?.variations)&&play.variations.length){state.variations=play.variations.map((v,i)=>normalizeVariation(v,i,play));state.activeVariationId=state.variations.some(v=>v.id===play.activeVariationId)?play.activeVariationId:state.variations[0].id;applyVariation(state.variations.find(v=>v.id===state.activeVariationId))}
   else{
     state.view=play.view==="half"?"half":"whole";state.onIce=deepClone(play.onIce||{});state.puckStart=deepClone(play.puckStart||{x:500,y:300});state.timeline=normalizeTimelineData(play.timeline||{duration:play.duration,movements:play.movements,puckTakes:play.puckTakes,activeTakeId:play.puckTakes?.[0]?.id});state.drawings=deepClone(play.drawings||[]);const id=uid("option");state.activeVariationId=id;state.variations=[captureVariationFromStateLike(state,id,"Option 1")]
   }
   ui.playhead=0;ui.selectedType=null;ui.selectedId=null;ui.reuseRange={start:null,end:null};renderAll();scheduleSave();toast(`Loaded ${play.name}`)
 }
-function snapshotPlay(name){syncActiveVariation();return{id:uid("userplay"),...v7PortableRoster(state),name,tag:"MY PLAY",description:`Saved from BOTD Hockey Coaching Aid v${APP_VERSION}.`,view:state.view,duration:state.timeline.duration,onIce:deepClone(state.onIce),puckStart:deepClone(state.puckStart),movements:deepClone(state.timeline.movements),puckTakes:deepClone(state.timeline.puckTakes),timeline:deepClone(state.timeline),drawings:deepClone(state.drawings),variations:deepClone(state.variations),activeVariationId:state.activeVariationId,savedAt:new Date().toISOString()}}
+function snapshotPlay(name){syncActiveVariation();return{id:uid("userplay"),name,tag:"MY PLAY",description:`Saved from BOTD Hockey Coaching Aid v${APP_VERSION}.`,view:state.view,duration:state.timeline.duration,onIce:deepClone(state.onIce),puckStart:deepClone(state.puckStart),movements:deepClone(state.timeline.movements),puckTakes:deepClone(state.timeline.puckTakes),timeline:deepClone(state.timeline),drawings:deepClone(state.drawings),variations:deepClone(state.variations),activeVariationId:state.activeVariationId,savedAt:new Date().toISOString()}}
 const BUILTINS=builtInPlays();
 ui.puckOptions={passSpeed:7,sauce:false,passIgnore:true,shotPower:7,shotIgnore:false};
 function svgEl(name,attrs={}){const el=document.createElementNS("http://www.w3.org/2000/svg",name);for(const[k,v]of Object.entries(attrs)){if(v!==null&&v!==undefined)el.setAttribute(k,String(v))}return el}
@@ -2207,7 +2263,7 @@ function toggleLeft(open){const drawer=$("#leftDrawer");if(open===undefined)open
 async function toggleFullscreen(){try{if(!document.fullscreenElement){await document.documentElement.requestFullscreen?.();document.body.classList.add("focus-mode")}else{await document.exitFullscreen?.();document.body.classList.remove("focus-mode")}}catch{document.body.classList.toggle("focus-mode")}}
 function saveCurrentPlay(){return v7CloudSave(false)}
 function loadUserPlay(index){const play=userPlays[index];if(!play)return;loadPlay(play);state.drawings=deepClone(play.drawings||[]);renderAll()}
-function exportPlaybook(){syncActiveVariation();const payload={format:"BOTD-HOCKEY-PLAYBOOK-V5",version:APP_VERSION,name:state.playbookName,logo:state.playbookLogo,exportedAt:new Date().toISOString(),plays:userPlays};download(`${(state.playbookName||"BOTD_Playbook").replace(/[^a-z0-9]+/gi,"_")}_v6_8.json`,JSON.stringify(payload,null,2),"application/json")}
+function exportPlaybook(){syncActiveVariation();const payload={format:"BOTD-HOCKEY-PLAYBOOK-V5",version:APP_VERSION,name:state.playbookName,logo:state.playbookLogo,exportedAt:new Date().toISOString(),plays:userPlays.map(play=>v7NeutralPlay(play,state))};download(`${(state.playbookName||"BOTD_Playbook").replace(/[^a-z0-9]+/gi,"_")}_v6_8.json`,JSON.stringify(payload,null,2),"application/json")}
 async function importPlaybookFile(file){try{const data=JSON.parse(await file.text());if(data.format!=="BOTD-HOCKEY-PLAYBOOK-V5"||!Array.isArray(data.plays))throw new Error("This is not a Version 5 playbook file.");state.playbookName=data.name||state.playbookName;state.playbookLogo=data.logo||state.playbookLogo;userPlays=data.plays;renderAll();saveSession();toast(`Imported ${userPlays.length} Version 5 play${userPlays.length===1?"":"s"}.`)}catch(e){toast(e.message||"Could not import playbook.",4200)}}
 
 /* V7 local-first cloud playbook UI: source JSON is only fetched by a paid coach. */
@@ -2383,7 +2439,7 @@ async function v7CloudImportLocal(){
     if(migrated[mapKey]){skipped++;continue}
     try{
       const name=(play.name||"Imported play").slice(0,180);
-      const body=deepClone(play);
+      const body=v7NeutralPlay(play,state);
       await v7CloudApi("POST","/plays",{
         playbookId:book,title:name,kind:"play",content:body
       });
@@ -2398,8 +2454,71 @@ async function v7CloudImportLocal(){
   await v7CloudRefreshPlays();
   v7CloudStatus("Copied "+copied+" local plays. "+skipped+" already copied. Local originals were preserved.");
 }
+const v7TeamProfile={revision:null,busy:false};
+function v7TeamProfilePayload(){
+  return v7PortableRoster({teams:state.teams,rosters:{A:state.rosters.A.filter(p=>!p.botdTemporaryActor),B:state.rosters.B.filter(p=>!p.botdTemporaryActor)}})
+}
+function v7TeamProfileStatus(message){const node=$("#v7TeamProfileStatus");if(node)node.textContent=message}
+function v7ApplyTeamProfile(payload){
+  const profile=v7PortableRoster(payload);if(!profile)throw new Error("Invalid team profile.");
+  const tactical=snapshotPlay("Current workspace");
+  const old=v7TeamProfilePayload();
+  try{localStorage.setItem(ACCOUNT_STORAGE_NAMESPACE+".teamProfileBackup",JSON.stringify(old))}catch{throw new Error("Cannot back up the current profile. Your current teams were retained.")}
+  pushHistory();
+  state.teams=profile.teams;state.rosters=profile.rosters;
+  const bound=v7BindPlay(tactical,state);
+  for(const key of ["onIce","timeline","variations","additionalPucks"])if(bound[key]!==undefined)state[key]=bound[key];
+  ui.selectedId=null;ui.selectedType=null;renderAll();saveSession()
+}
+async function v7LoadTeamProfile(manual=false){
+  if(v7TeamProfile.busy)return;
+  v7TeamProfile.busy=true;v7TeamProfileStatus("Loading account team profile…");
+  try{
+    const before=JSON.stringify(v7TeamProfilePayload());
+    const result=await v7CloudApi("GET","/team-profile"),remote=result.profile;
+    if(!remote){v7TeamProfile.revision=0;v7TeamProfileStatus("No account team profile yet. Save Team Profile on your preferred computer.");return}
+    if(!Number.isInteger(remote.revision)||remote.revision<1)throw new Error("Invalid team profile revision.");
+    const payload=v7PortableRoster(remote.profile);if(!payload)throw new Error("Invalid team profile.");
+    if(JSON.stringify(v7TeamProfilePayload())!==before){v7TeamProfileStatus("Teams changed while loading. Use Load Team Profile or Save Team Profile.");return}
+    const stored=JSON.stringify(payload);
+    if(stored!==before){
+      // Do not replace a deliberately edited local profile without permission.
+      const baselineKey=ACCOUNT_STORAGE_NAMESPACE+".teamProfileBaseline";let baseline=null;
+      try{baseline=localStorage.getItem(baselineKey)}catch{}
+      const defaults=JSON.stringify(v7PortableRoster({teams:TEAM_DEFAULTS,rosters:{A:makeRoster("A",namesA),B:makeRoster("B",namesB)}}));
+      if((manual||before!==defaults&&before!==baseline)&&!confirm("Load your saved account team profile and replace this device's current team settings? A local backup will be retained.")){
+        v7TeamProfile.revision=null;v7TeamProfileStatus("Kept this device's teams. Load the account profile before changing it.");return
+      }
+      v7ApplyTeamProfile(payload)
+    }
+    v7TeamProfile.revision=remote.revision;
+    try{localStorage.setItem(ACCOUNT_STORAGE_NAMESPACE+".teamProfileBaseline",stored)}catch{}
+    v7TeamProfileStatus("Team profile loaded · revision "+remote.revision+".")
+  }catch(error){v7TeamProfileStatus("Team profile unavailable: "+error.message)}
+  finally{v7TeamProfile.busy=false}
+}
+async function v7SaveTeamProfile(){
+  if(v7TeamProfile.busy)return;
+  v7TeamProfile.busy=true;v7TeamProfileStatus("Saving team profile…");
+  try{
+    if(v7TeamProfile.revision===null){
+      const current=await v7CloudApi("GET","/team-profile");
+      if(current.profile){v7TeamProfileStatus("An account profile already exists. Load it before saving changes.");return}
+      v7TeamProfile.revision=0
+    }
+    const payload=v7TeamProfilePayload();
+    const result=await v7CloudApi("PUT","/team-profile",{profile:payload,expectedRevision:v7TeamProfile.revision});
+    if(!Number.isInteger(result.revision)||result.revision<1)throw new Error("Server did not confirm profile save.");
+    v7TeamProfile.revision=result.revision;
+    try{localStorage.setItem(ACCOUNT_STORAGE_NAMESPACE+".teamProfileBaseline",JSON.stringify(payload))}catch{}
+    v7TeamProfileStatus("Team profile saved · available on your devices.");toast("Team profile saved.")
+  }catch(error){if(error.status===409){v7TeamProfile.revision=null;v7TeamProfileStatus("Profile changed on another device. Your local settings were retained; load the account profile before saving.")}else v7TeamProfileStatus("Team profile save failed: "+error.message)}
+  finally{v7TeamProfile.busy=false}
+}
 function v7CloudInstall(){
   v7RecoverLocalPlays();
+  $("#v7TeamProfileSave")?.addEventListener("click",v7SaveTeamProfile);
+  $("#v7TeamProfileLoad")?.addEventListener("click",()=>v7LoadTeamProfile(true));
   $("#v7CloudNewBook")?.addEventListener("click",v7CloudNewBook);
   $("#v7CloudRefresh")?.addEventListener("click",()=>v7CloudRefreshBooks(true));
   $("#v7CloudSave")?.addEventListener("click",()=>v7CloudSave(false));
@@ -6727,7 +6846,7 @@ snapshotPlay=function(name){
     option.additionalPucks=v7NormalizeAdditionalPucks(option.additionalPucks,v7MaxAdditionalPucks(option.primaryPuckVisible))
   }
   v7EnsureSemanticTimeline(play.timeline);
-  return play
+  return v7NeutralPlay(play,state)
 };
 const loadPlayV682ForV7=loadPlay;
 loadPlay=function(play){
@@ -9870,7 +9989,7 @@ function v714RepairLegacyStaffPlacements(){
 const v714InitBeforeStaffFix=init;
 init=function(){v714InitBeforeStaffFix();v714RepairLegacyStaffPlacements()};
 const v714LoadPlayBeforeStaffFix=loadPlay;
-loadPlay=function(play){v714LoadPlayBeforeStaffFix(play);v714RepairLegacyStaffPlacements()};
+loadPlay=function(play){v714LoadPlayBeforeStaffFix(v7BindPlay(play,state));v714RepairLegacyStaffPlacements()};
 
 init();
 v682SetupGlowRangeEvents();
@@ -12105,6 +12224,9 @@ function v729InstallTrim(){
  renderTimeline()
 }
 v729InstallTrim();
+
+// Account profile startup pull; never upload default teams on login.
+if(window.__BOTD_READY)v7LoadTeamProfile(false);
 
 </script>
 </body>

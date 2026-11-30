@@ -45,7 +45,7 @@ const nodes=new Map([
 const context={
   $:selector=>nodes.get(selector)||null,
   $$:selector=>selector===".tab-btn"?[teamTab,playbookTab]:[],
-  v7RecoverLocalPlays:()=>{},v7CloudNewBook:()=>{},v7CloudRefreshBooks:()=>{},
+  v7SaveTeamProfile:()=>{},v7LoadTeamProfile:()=>{},v7RecoverLocalPlays:()=>{},v7CloudNewBook:()=>{},v7CloudRefreshBooks:()=>{},
   v7CloudSave:()=>{},v7CloudImportLocal:()=>{},
   v7CloudRefreshPlays:()=>{},v7CloudStatus:()=>{},
   v7CloudOpenPlay:()=>{},v7CloudResetActive:()=>{},
@@ -78,27 +78,23 @@ const offline=await runSave({fail:true});assert.equal(offline.ok,false);assert.e
 const full=await runSave({fail:true,backup:false});assert.ok(full.events.includes("download"));assert.ok(!full.events.some(x=>x.startsWith("Saved to Cloud:")));
 console.log("Unified Save Play recovery and cloud confirmation tests passed.");
 
-// A saved play must carry the team/roster appearance to a different browser.
-const rosterStart=script.indexOf("function v7PortableRoster(source){");
-const rosterEnd=script.indexOf("\nfunction loadPlay(play){",rosterStart);
-assert.ok(rosterStart>=0&&rosterEnd>rosterStart);
-const serializerStart=script.indexOf("function snapshotPlay(name){");
-const serializerEnd=script.indexOf("\nconst BUILTINS=",serializerStart);
-const loadStart=rosterEnd+1,loadEnd=serializerStart;
-const teams=[{id:"A",name:"Black",primary:"#111111",trim:"#FFFFFF",attack:"right",numberOverride:"#FFFF00"},{id:"B",name:"Yellow",primary:"#FFFF00",trim:"#111111",attack:"left",numberOverride:"#000000"}];
-const rosters={A:[{id:"custom_A",name:"Coach",role:"coach",number:"7",primaryOverride:"#FF0000",numberOverride:"#123456"},{id:"A_1",name:"Skater",role:"skater",number:"42",position:"LW",numberOverride:null}],B:[{id:"B_1",name:"Other",role:"skater",number:"8",position:"RW",numberOverride:"#ABCDEF"}]};
-const source={teams,rosters,view:"whole",timeline:{duration:12,movements:[],puckTakes:[]},onIce:{custom_A:{x:10,y:20}},puckStart:{x:50,y:60},drawings:[],variations:[],activeVariationId:null};
-const clone=v=>JSON.parse(JSON.stringify(v));
-const destination={teams:clone(teams).map(t=>({...t,numberOverride:"#FFFFFF"})),rosters:{A:[],B:[]},view:"whole"};
-const setup={TEAM_DEFAULTS:clone(teams),state:source,syncActiveVariation:()=>{},uid:()=>"test",APP_VERSION:"6.8.2",deepClone:clone,v7CloudResetActive:()=>{},pushHistory:()=>{},stopPlayback:()=>{},normalizeTimelineData:v=>v,captureVariationFromStateLike:()=>({}),ui:{},renderAll:()=>{},scheduleSave:()=>{},toast:()=>{}};
-vm.runInNewContext(script.slice(rosterStart,rosterEnd)+"\n"+script.slice(loadStart,loadEnd)+"\n"+script.slice(serializerStart,serializerEnd),setup,{timeout:1000});
-const serialized=clone(setup.snapshotPlay("Color test"));
-assert.equal(serialized.teams[0].numberOverride,"#FFFF00");assert.equal(serialized.teams[1].numberOverride,"#000000");
-assert.equal(serialized.rosters.B[0].numberOverride,"#ABCDEF");assert.equal(serialized.rosters.A[0].number,"");
-assert.equal(serialized.rosters.A[1].numberOverride,null);assert.equal(serialized.rosters.A[1].number,"42");
-setup.state=destination;setup.loadPlay(serialized);
-assert.equal(destination.teams[0].numberOverride,"#FFFF00");assert.equal(destination.teams[1].numberOverride,"#000000");
-assert.equal(destination.rosters.B[0].numberOverride,"#ABCDEF");assert.equal(destination.rosters.A[0].id,"custom_A");
-const legacy=clone(serialized);delete legacy.teams;delete legacy.rosters;const retained=destination.rosters;setup.loadPlay(legacy);assert.equal(destination.rosters,retained);
-assert.throws(()=>setup.v7PortableRoster({...source,rosters:{A:[{id:'bad" id'}],B:[]}}),/invalid or duplicate/);
-console.log("Cross-device team and roster appearance round trip passed.");
+
+// Play JSON is team-neutral; bind role slots to the recipient's own roster.
+const startActors=script.indexOf("function v7ActorRefs(value,known){"),endActors=script.indexOf("\nfunction loadPlay(play){",startActors);
+assert.ok(startActors>=0&&endActors>startActors);
+const clone=v=>JSON.parse(JSON.stringify(v));let seq=0;
+const c={deepClone:clone,uid:prefix=>prefix+"_"+(++seq)};
+vm.runInNewContext(script.slice(startActors,endActors),c,{timeout:1000});
+const creator={teams:[{name:"Creator private name",numberOverride:"#FFFF00"}],rosters:{A:[{id:"A_player_custom",teamId:"A",role:"skater",position:"LW",line:1,name:"Private player",number:"42",numberOverride:"#FFFF00"},{id:"A_2",teamId:"A",role:"skater",position:"C",line:1}],B:[]}};
+const play={name:"Tactical drill",teams:creator.teams,rosters:creator.rosters,onIce:{A_player_custom:{x:1,y:2},A_2:{x:3,y:4}},timeline:{movements:[{playerId:"A_player_custom"}],puckTakes:[{events:[{type:"pass",targetId:"A_2"}]}]},variations:[{onIce:{A_player_custom:{x:1,y:2}},timeline:{movements:[{playerId:"A_player_custom"}]}}],additionalPucks:[{id:"puck_extra",holder:"A_2"}]};
+const neutral=clone(c.v7NeutralPlay(play,creator));
+assert.equal(neutral.teams,undefined);assert.equal(neutral.rosters,undefined);
+assert.ok(!JSON.stringify(neutral).includes("Private player"));assert.ok(!JSON.stringify(neutral).includes("#FFFF00"));
+assert.equal(neutral.timeline.movements[0].playerId,"A_actor_1");assert.equal(neutral.timeline.puckTakes[0].events[0].targetId,"A_actor_2");
+assert.equal(neutral.actorSlots[0].position,"LW");
+const receiver={teams:[{id:"A",name:"Receiving team",numberOverride:"#000000"}],rosters:{A:[{id:"A_player_receiver",teamId:"A",role:"skater",position:"LW",line:1,name:"Own player",number:"17",numberOverride:"#000000"},{id:"A_9",teamId:"A",role:"skater",position:"C",line:1}],B:[]}};
+const bound=clone(c.v7BindPlay(neutral,receiver));assert.equal(bound.timeline.movements[0].playerId,"A_player_receiver");assert.equal(bound.timeline.puckTakes[0].events[0].targetId,"A_9");assert.equal(bound.additionalPucks[0].holder,"A_9");assert.ok(bound.variations[0].onIce.A_player_receiver);
+assert.equal(receiver.rosters.A[0].numberOverride,"#000000");assert.equal(receiver.rosters.A[0].name,"Own player");
+const legacy=clone(c.v7BindPlay(play,receiver));assert.equal(legacy.timeline.movements[0].playerId,"A_player_receiver");
+const empty={rosters:{A:[],B:[]}};const fallback=clone(c.v7BindPlay(neutral,empty));assert.equal(empty.rosters.A.length,2);assert.ok(empty.rosters.A.every(p=>p.botdTemporaryActor));assert.ok(fallback.onIce[empty.rosters.A[0].id]);
+console.log("Team-neutral play serialization and recipient role mapping passed.");
