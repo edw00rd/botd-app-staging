@@ -352,3 +352,10 @@ Protected editor SHA-256: `663990061e69202a6c777d744be1e322f03f846b7c584539af56e
 - Adds the first coach-facing My Cloud Playbooks panel: choose/create private playbooks, explicitly save or revise plays, load server JSON into the local editor, and copy existing browser-saved plays without deleting originals. Cloud operations are explicit, not per-drag.
 
 - V7 release-label correction: the feature-branch shell/editor identify as **V7 Preview** and staging health reports **7.0.0-preview.1**, while serialized play compatibility and the untouched production release remain **6.8.2**. No Cloudflare deployment has occurred for this correction.
+
+
+## Cloud save reliability — November 30, 2026
+
+- Header Save Play and the cloud library Save Play now share the authenticated cloud save path. The first save creates My Playbook if none exists.
+- Save As creates a new copy. Existing cloud plays use revision-checked updates. An independently stored browser recovery snapshot is retained on failure and loaded into Local Plays & Recovery on startup; if browser storage is unavailable, a JSON recovery download is requested. A cloud save confirmation requires a valid server response.
+- No database or production changes. Live cross-device acceptance is required.

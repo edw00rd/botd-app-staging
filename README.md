@@ -4,6 +4,12 @@ Copyright © 2026 FENRIR LLC. All rights reserved.
 
 **Staging UI milestone: V7.1.30 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
 
+## Cloud save reliability — November 30, 2026
+
+- Header Save Play and the cloud library Save Play now share the authenticated cloud save path. The first save creates My Playbook if none exists.
+- Save As creates a new copy. Existing cloud plays use revision-checked updates. An independently stored browser recovery snapshot is retained on failure and loaded into Local Plays & Recovery on startup; if browser storage is unavailable, a JSON recovery download is requested. A cloud save confirmation requires a valid server response.
+- No database or production changes. Live cross-device acceptance is required.
+
 ## V7.1.30 Dismiss timeline selection — November 28, 2026
 
 - Press **Esc** to dismiss an unused yellow trim selection, with no edits to the play or playhead.
