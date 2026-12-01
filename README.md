@@ -1,8 +1,14 @@
-# B.O.T.D. Hockey Playbook Studio — V7.1.34 staging preview
+# B.O.T.D. Hockey Playbook Studio — V7.1.35 staging preview
 
 Copyright © 2026 FENRIR LLC. All rights reserved.
 
-**Staging UI milestone: V7.1.34 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+**Staging UI milestone: V7.1.35 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+
+## V7.1.35 — Phone playback toolbar visibility (staging only)
+
+- AT-005: reserve a dedicated footer for the staging notice outside the interactive iframe, including phone focus mode. Hide the duplicate embedded notice; standalone editor retains its own reserved warning.
+- Allocate sufficient toolbar height for transport controls, play options, puck routes and route visibility in landscape and portrait. No change to editing permissions, saved play schema or production.
+- Actual iPhone layout still requires manual confirmation.
 
 ## V7.1.34 — Phone playback focus and route selection (staging only)
 

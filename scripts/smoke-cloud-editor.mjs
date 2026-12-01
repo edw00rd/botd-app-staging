@@ -6,8 +6,8 @@ const script=app.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script,"Editable app script must exist");
 new Function(script);
 for(const marker of [
-  "B.O.T.D. Hockey Playbook Studio V7.1.34 Preview",
-  "V7.1.34 Preview · staging",
+  "B.O.T.D. Hockey Playbook Studio V7.1.35 Preview",
+  "V7.1.35 Preview · staging",
  'id="v7CloudLibrary"','id="v7CloudBookSelect"','id="v7CloudNewBook"',
  'id="v7CloudSave"','id="v7CloudSaveCopy"','id="v7CloudImportLocal"',
  'id="v7CloudPlayList"','function v7CloudApi(','function v7CloudSave(',
@@ -208,3 +208,11 @@ assert.ok(app.includes('[select,$("#v734PhoneVariation")]'));
 assert.ok(app.includes('#v734PhoneVariation,#v734PhoneTake,#timelineToggleBtn'));
 assert.ok(app.includes('stopPlayback();state.timeline.activeTakeId=event.target.value;ui.playhead=0;renderAll();'));
 console.log("AT-003 phone focus and AT-004 read-only playback choices passed.");
+
+// AT-005: staging footer is reserved outside the iframe, even during focus mode.
+assert.ok(shellSource.includes('body[data-botd-environment="staging"] .app-view{bottom:var(--botd-staging-banner-height)!important}'));
+assert.ok(app.includes('body[data-botd-embedded="true"] #botdStagingBanner{display:none!important}'));
+assert.ok(app.includes('document.body.dataset.botdEmbedded="true"'));
+assert.ok(app.includes('--timeline-h:0px;--toolbar-h:60px'));
+assert.ok(app.includes('--toolbar-h:96px'));
+console.log("AT-005 staging footer and phone toolbar layout contracts passed.");

@@ -28,7 +28,7 @@ function isLive(env) { return deployment(env).live; }
 function environmentLabel(html, env) {
   if (isLive(env)) return html;
   return html.replace("<body", '<body data-botd-environment="staging"').replace(/(<body[^>]*>)/,
-    '$1<div role="status" style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#ffdb4d;color:#111;text-align:center;font:700 13px sans-serif;padding:5px;pointer-events:none">STAGING · TEST MODE · No live payments</div>');
+    '$1<div id="botdStagingBanner" role="status" style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#ffdb4d;color:#111;text-align:center;font:700 12px/16px sans-serif;box-sizing:border-box;height:var(--botd-staging-banner-height,26px);padding:5px 4px calc(5px + env(safe-area-inset-bottom,0px));pointer-events:none">STAGING · TEST MODE · No live payments</div>');
 }
 
 const ACCESS_COOKIE = "__Host-botd_access";

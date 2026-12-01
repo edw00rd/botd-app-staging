@@ -1,5 +1,13 @@
 # B.O.T.D. Hockey Playbook Studio — Release Notes
 
+## V7.1.35 — Phone playback toolbar visibility (staging only)
+
+- AT-005: reserve a dedicated footer for the staging notice outside the interactive iframe, including phone focus mode. Hide the duplicate embedded notice; standalone editor retains its own reserved warning.
+- Allocate sufficient toolbar height for transport controls, play options, puck routes and route visibility in landscape and portrait. No change to editing permissions, saved play schema or production.
+- Actual iPhone layout still requires manual confirmation.
+
+---
+
 ## V7.1.34 — Phone playback focus and route selection (staging only)
 
 - AT-003: phone full-screen button now visibly expands the available app viewport with a compact header and persistent exit control. iPhone Safari browser chrome cannot be forcibly hidden; the app uses focus mode when native document fullscreen is unavailable.
