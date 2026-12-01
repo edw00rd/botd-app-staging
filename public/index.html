@@ -70,6 +70,8 @@ Proprietary software. No source-code license is granted.
     #deviceDialog .dialog-actions{padding:16px clamp(20px,5vw,28px) 20px;gap:10px;flex-wrap:wrap;background:#0a2032}
     #deviceDialog .dialog-actions .btn{min-height:44px}
     #deviceDialog [hidden]{display:none!important}
+    body[data-botd-device-category="phone"] #editorActions{display:none!important}
+    body[data-botd-device-category="phone"] #headerMeta{display:none!important}
     #deviceDialog button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
     @media(max-width:420px){#deviceDialog .dialog-actions .btn{flex:1 1 100%}.device-row{flex-wrap:wrap}}
     .footer{padding:15px;text-align:center;color:#7f9bac;font-size:10px}.footer a{color:#9bcde1}
@@ -85,7 +87,7 @@ Proprietary software. No source-code license is granted.
       <img class="mark" src="/botd-logo.webp" alt="B.O.T.D. logo">
       <div class="brand">
         <strong>B.O.T.D. HOCKEY PLAYBOOK STUDIO</strong>
-        <span class="brand-version" title="V7.1.32 staging UI · compatible with 6.8.2 play files">V7.1.32 Preview</span>
+        <span class="brand-version" title="V7.1.33 staging UI · compatible with 6.8.2 play files">V7.1.33 Preview</span>
         <span id="headerSubscription" class="brand-subscription hidden" aria-live="polite"><span id="headerSubscriptionText" class="brand-subscription-text"></span><span id="headerSecureLock" class="header-secure-lock hidden" role="img" aria-label="Secure access" title="Secure access"><svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M3 6V4a3 3 0 0 1 6 0v2h.75A1.25 1.25 0 0 1 11 7.25v5.5A1.25 1.25 0 0 1 9.75 14h-7.5A1.25 1.25 0 0 1 1 12.75v-5.5A1.25 1.25 0 0 1 2.25 6H3Zm1.5 0h3V4a1.5 1.5 0 0 0-3 0v2Z"></path></svg></span></span>
       </div>
       <div id="editorActions" class="header-editor-actions hidden" aria-label="Play controls">
@@ -187,7 +189,7 @@ Proprietary software. No source-code license is granted.
 
     <section id="appView" class="app-view hidden" aria-label="B.O.T.D. Hockey Playbook Studio">
       <div id="appGraceWarning" class="app-grace-warning hidden" role="alert"></div>
-      <iframe id="appFrame" class="app-frame" title="B.O.T.D. Hockey Playbook Studio V7.1.32 Preview" referrerpolicy="same-origin"></iframe>
+      <iframe id="appFrame" class="app-frame" title="B.O.T.D. Hockey Playbook Studio V7.1.33 Preview" referrerpolicy="same-origin"></iframe>
     </section>
 
     <footer class="footer">© 2026 FENRIR LLC. All rights reserved. · <a href="https://botdhockey.com/">Product site</a> · <a href="https://botdhockey.com/terms/">Terms</a> · <a href="https://botdhockey.com/privacy/">Privacy</a></footer>
@@ -246,7 +248,14 @@ Proprietary software. No source-code license is granted.
     let deviceState=null,deviceBusy=false,deviceRequest=0,devicePoll=0;
     const deviceDialog=document.getElementById("deviceDialog");
     const deviceEl=id=>document.getElementById(id);
-    const deviceClass=()=>/iPad/i.test(navigator.userAgent)||/Mac/i.test(navigator.platform)&&navigator.maxTouchPoints>1?"tablet":null;
+    const deviceClass=()=>{
+      const ua=navigator.userAgent||"";
+      if(/iPhone|iPod|Windows Phone|Android.*Mobile|Mobile.*Android/i.test(ua))return "phone";
+      if(/iPad/i.test(ua))return "tablet";
+      if(navigator.maxTouchPoints>1&&Math.min(screen.width,screen.height)<=600)return "phone";
+      if(/Mac/i.test(navigator.platform)&&navigator.maxTouchPoints>1)return "tablet";
+      return null;
+    };
 
     function setEditorReady(ready) {
       editorReady = Boolean(ready);
@@ -509,9 +518,9 @@ Proprietary software. No source-code license is granted.
       if(!d)return;
       deviceDialog.dataset.blocked=String(!d.active);
       deviceEl("deviceTitle").textContent=!d.active?"Existing "+d.category+" session detected":"Active devices";
-      deviceEl("deviceDetail").textContent=!d.active?"This device cannot access the playbook until you explicitly transfer its session. Your local work is preserved.":d.editing?"This device controls editing. Other device categories may view plays.":"View mode — editing is active on another device.";
+      deviceEl("deviceDetail").textContent=!d.active?"This device cannot access the playbook until you explicitly transfer its session. Your local work is preserved.":d.editing?"This device controls editing. Other device categories may view plays.":d.category==="phone"?"Phone playback only. Use a computer or tablet to edit plays.":"View mode — editing is active on another device.";
       deviceEl("deviceTransfer").hidden=d.active;
-      deviceEl("deviceEdit").hidden=!d.active||d.editing;
+      deviceEl("deviceEdit").hidden=!d.active||d.editing||d.category==="phone";
       deviceEl("deviceClose").hidden=!d.active;
       deviceEl("deviceSignout").hidden=d.active;
       const list=deviceEl("deviceList");list.replaceChildren();
@@ -521,11 +530,11 @@ Proprietary software. No source-code license is granted.
         const name=document.createElement("strong");name.textContent=item.category;
         const status=document.createElement("small");status.textContent=(item.current?"This device · ":"")+(item.editing?"Editing":"Viewing");
         label.append(name,status);row.append(label);
-        if(d.active&&!item.current){const button=document.createElement("button");button.className="btn small";button.textContent="End session";button.addEventListener("click",()=>{if(confirm("End the "+item.category+" application session?"))checkDevice("revoke",item.category,true)});row.append(button)}
+        if(d.active&&!item.current&&d.category!=="phone"){const button=document.createElement("button");button.className="btn small";button.textContent="End session";button.addEventListener("click",()=>{if(confirm("End the "+item.category+" application session?"))checkDevice("revoke",item.category,true)});row.append(button)}
         list.append(row)
       }
       if((open||!d.active)&&!deviceDialog.open)deviceDialog.showModal();
-      if(d.active&&deviceDialog.open&&!open)deviceDialog.close()
+      // Status heartbeats refresh an open dialog without dismissing it.
     }
     async function checkDevice(action="status",target=null,open=false,allowOffline=true){
       const userId=account?.user?.id;
@@ -535,13 +544,15 @@ Proprietary software. No source-code license is granted.
         const d=await api("/api/devices",{method:"POST",body:{action,target,account:userId,deviceClass:deviceClass()}});
         if(request!==deviceRequest||account?.user?.id!==userId)return;
         deviceState=d;
+        document.body.dataset.botdDeviceCategory=d.category||"";
         elements.appFrame.style.visibility=d.active?"visible":"hidden";
         if(d.active&&loadedAppAccountId!==userId){
           setEditorReady(false);elements.appFrame.src="/protected/app.html?account="+encodeURIComponent(userId);loadedAppAccountId=userId
         }
         setEditorReady(editorReady);
-        postEditorCommand("device-mode",{mode:!d.active?"blocked":d.editing?"edit":"view"});
+        postEditorCommand("device-mode",{mode:!d.active?"blocked":d.editing?"edit":"view",category:d.category});
         renderDevices(open);
+        if(d.active&&(action==="edit"||action==="transfer")&&deviceDialog.open)deviceDialog.close();
         deviceEl("devicesButton").title="";
         deviceEl("devicesButton").textContent=d.active?(d.editing?"Devices · Editing":"Devices · View mode"):"Devices · Blocked";
       }catch(error){
@@ -559,7 +570,7 @@ Proprietary software. No source-code license is granted.
     }
     deviceEl("devicesButton").addEventListener("click",()=>checkDevice("status",null,true));
     deviceEl("deviceTransfer").addEventListener("click",()=>{if(confirm("Transfer the session? The other device will lose application access."))checkDevice("transfer")});
-    deviceEl("deviceEdit").addEventListener("click",()=>{if(confirm("Take over editing? The other device will switch to view mode."))checkDevice("edit")});
+    deviceEl("deviceEdit").addEventListener("click",()=>{if(deviceState?.category==="phone")return;if(confirm("Take over editing? The other device will switch to view mode."))checkDevice("edit")});
     deviceEl("deviceClose").addEventListener("click",()=>deviceDialog.close());
     deviceEl("deviceSignout").addEventListener("click",()=>elements.signoutButton.click());
     deviceDialog.addEventListener("cancel",event=>{if(deviceState?.active===false)event.preventDefault()});
@@ -841,7 +852,7 @@ Proprietary software. No source-code license is granted.
       if(payload.type==="device-conflict"){checkDevice("status",null,true,false);return}
       if (payload.type !== "editor-ready") return;
       setEditorReady(true);
-      postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked"});
+      postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked",category:deviceState?.category});
       syncFullscreenState();
     });
 

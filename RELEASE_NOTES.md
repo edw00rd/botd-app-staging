@@ -1,5 +1,13 @@
 # B.O.T.D. Hockey Playbook Studio — Release Notes
 
+## V7.1.33 — Acceptance fixes AT-001 and AT-002 (staging only)
+
+- Active Devices remains open while its 30-second heartbeat refreshes the device list. Explicit close or successful session/edit transfer dismisses it.
+- Phones are playback-only even when no other device is connected. Server lease rules, write authorization and database constraint prevent phone editing; phone session transfer never displaces a computer or tablet editor. Phone detection uses browser/device signals, not a trusted hardware identity.
+- Phone layout hides editing controls, benches, timeline editor and non-playbook panels while retaining cloud play selection and playback. Computer/tablet transfers are unchanged. Device-specific manual acceptance remains required.
+
+---
+
 ## V7.1.32 — 30-day Recently Deleted retention (staging only)
 
 - Deleted plays, drills and playbooks have a 30-day server-enforced recovery window and countdown. Nightly purge runs at 10:00 UTC. Explicit Delete Forever and Empty Recently Deleted require confirmation.

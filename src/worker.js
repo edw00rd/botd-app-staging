@@ -197,8 +197,9 @@ function authSessionId(session){
 }
 function deviceCategory(request,hint){
   const ua=request.headers.get("User-Agent")||"";
-  if(/iPad|Tablet|PlayBook|Silk/i.test(ua)||/Android/i.test(ua)&&!/Mobile/i.test(ua)||/Macintosh/i.test(ua)&&hint==="tablet")return "tablet";
-  if(/iPhone|iPod|Windows Phone|Android.*Mobile|Mobile.*Android/i.test(ua)||request.headers.get("Sec-CH-UA-Mobile")==="?1")return "phone";
+  if(/iPad|Tablet|PlayBook|Silk/i.test(ua))return "tablet";
+  if(/iPhone|iPod|Windows Phone|Android.*Mobile|Mobile.*Android/i.test(ua)||request.headers.get("Sec-CH-UA-Mobile")==="?1"||hint==="phone")return "phone";
+  if(/Android/i.test(ua)&&!/Mobile/i.test(ua)||/Macintosh/i.test(ua)&&hint==="tablet")return "tablet";
   return "computer";
 }
 async function deviceOperation(request,env,session,action="status",hint=null,target=null){
@@ -809,10 +810,11 @@ async function serveProtectedApplication(request, env) {
   }
 
   const device=isLive(env)?{editing:true}:await requireDeviceAccess(request,env,session);
-  const mode=device.editing?"edit":"view";
+  const mode=device.editing&&device.category!=="phone"?"edit":"view";
+  const category=["computer","tablet","phone"].includes(device.category)?device.category:"computer";
   const body = request.method === "HEAD"
     ? null
-    : environmentLabel(renderAccountScopedApplication(APP_HTML, session.user.id).replace('const BOTD_DEVICE_MODE="unverified";','const BOTD_DEVICE_MODE="'+mode+'";'), env);
+    : environmentLabel(renderAccountScopedApplication(APP_HTML, session.user.id).replace('const BOTD_DEVICE_MODE="unverified";','const BOTD_DEVICE_MODE="'+mode+'";').replace('const BOTD_DEVICE_CATEGORY="computer";','const BOTD_DEVICE_CATEGORY="'+category+'";'), env);
   const headers = new Headers({
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "private, no-store, max-age=0",

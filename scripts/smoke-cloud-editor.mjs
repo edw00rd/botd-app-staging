@@ -6,8 +6,8 @@ const script=app.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script,"Editable app script must exist");
 new Function(script);
 for(const marker of [
-  "B.O.T.D. Hockey Playbook Studio V7.1.32 Preview",
-  "V7.1.32 Preview · staging",
+  "B.O.T.D. Hockey Playbook Studio V7.1.33 Preview",
+  "V7.1.33 Preview · staging",
  'id="v7CloudLibrary"','id="v7CloudBookSelect"','id="v7CloudNewBook"',
  'id="v7CloudSave"','id="v7CloudSaveCopy"','id="v7CloudImportLocal"',
  'id="v7CloudPlayList"','function v7CloudApi(','function v7CloudSave(',
@@ -143,7 +143,7 @@ const checkEnd=shellSource.indexOf('    deviceEl("devicesButton").addEventListen
 assert.ok(checkStart>=0&&checkEnd>checkStart);
 async function checkDeviceHarness({active=true,loaded=true,ready=true,error=null,response=null,action="status",open=false,allowOffline=true}={}){
   const button={},detail={},frame={style:{visibility:"visible"}},commands=[];
-  const context={account:{user:{id:"owner"},entitlement:{active:true}},deviceState:active?{active:true,editing:true}:null,loadedAppAccountId:loaded?"owner":null,editorReady:ready,deviceBusy:false,deviceRequest:0,elements:{appFrame:frame},deviceClass:()=>"desktop",api:async()=>{if(error)throw error;return response},setEditorReady:()=>{},postEditorCommand:(type,body)=>commands.push({type,body}),renderDevices:()=>{},deviceEl:id=>id==="devicesButton"?button:detail,TypeError};
+  const context={account:{user:{id:"owner"},entitlement:{active:true}},deviceState:active?{active:true,editing:true}:null,loadedAppAccountId:loaded?"owner":null,editorReady:ready,deviceBusy:false,deviceRequest:0,elements:{appFrame:frame},deviceClass:()=>"desktop",document:{body:{dataset:{}}},deviceDialog:{open:false,close(){}},api:async()=>{if(error)throw error;return response},setEditorReady:()=>{},postEditorCommand:(type,body)=>commands.push({type,body}),renderDevices:()=>{},deviceEl:id=>id==="devicesButton"?button:detail,TypeError};
   await vm.runInNewContext(shellSource.slice(checkStart,checkEnd)+"\ncheckDevice("+JSON.stringify(action)+",null,"+open+","+allowOffline+");",context,{timeout:1000});
   return {context,button,frame,commands};
 }
@@ -157,3 +157,35 @@ const forbidden=await checkDeviceHarness({error:Object.assign(new Error("revoked
 const revoked=await checkDeviceHarness({response:{active:false,editing:false}});assert.equal(revoked.commands[0].body.mode,"blocked");
 const restored=await checkDeviceHarness({response:{active:true,editing:false}});assert.equal(restored.commands[0].body.mode,"view");assert.equal(restored.button.title,"");
 console.log("Offline shell transport-loss, fail-closed authorization and reconnect tests passed.");
+
+// AT-001: the live dialog must stay open when the heartbeat refreshes its contents.
+// AT-002: a phone never offers takeover or revoke controls.
+const renderStart=shellSource.indexOf("function renderDevices(");
+const renderEnd=shellSource.indexOf("async function checkDevice(",renderStart);
+assert.ok(renderStart>=0&&renderEnd>renderStart);
+function deviceDialogHarness(category,active,editing,initialOpen=true){
+ const nodes=new Map();
+ const node=()=>({hidden:false,dataset:{},children:[],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},addEventListener(){}});
+ const get=id=>{if(!nodes.has(id))nodes.set(id,node());return nodes.get(id)};
+ let closes=0;
+ const dialog={open:initialOpen,dataset:{},showModal(){this.open=true},close(){this.open=false;closes++}};
+ const context={deviceState:{category,active,editing,devices:[{category:"computer",current:false,editing:true},{category,current:true,editing}]},deviceDialog:dialog,deviceEl:get,document:{createElement:node}};
+ vm.runInNewContext(shellSource.slice(renderStart,renderEnd)+"\nrenderDevices(false);",context,{timeout:1000});
+ return {nodes,dialog,closes};
+}
+const phoneDialog=deviceDialogHarness("phone",true,false);
+assert.equal(phoneDialog.dialog.open,true);
+assert.equal(phoneDialog.closes,0);
+assert.equal(phoneDialog.nodes.get("deviceEdit").hidden,true);
+assert.equal(phoneDialog.nodes.get("deviceList").children[0].children.length,1);
+const tabletDialog=deviceDialogHarness("tablet",true,false);
+assert.equal(tabletDialog.dialog.open,true);
+assert.equal(tabletDialog.nodes.get("deviceEdit").hidden,false);
+assert.equal(tabletDialog.nodes.get("deviceList").children[0].children.length,2);
+const phoneMode=await checkDeviceHarness({response:{active:true,editing:false,category:"phone"}});
+assert.equal(phoneMode.commands[0].body.mode,"view");
+assert.equal(phoneMode.commands[0].body.category,"phone");
+assert.equal(phoneMode.context.document.body.dataset.botdDeviceCategory,"phone");
+assert.ok(app.includes('if(v7DeviceCategory==="phone"&&mode==="edit")mode="view";'));
+assert.ok(app.includes('id="v733PhonePlayback"'));
+console.log("AT-001 heartbeat dialog persistence and AT-002 phone playback restrictions passed.");
