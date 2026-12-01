@@ -1074,6 +1074,7 @@ body.v682-glow-range-dragging .v63-glow-editor input[type="range"][data-v61-glow
           </div>
           <p class="help" role="status" id="v7CloudStatus" aria-live="polite">Open this tab to load your cloud library.</p>
           <div id="v7CloudPlayList"></div>
+          <section id="v7HistoryPanel" class="section-card" hidden><h3 id="v7HistoryTitle">Version History</h3><p class="help" id="v7HistoryStatus" role="status" aria-live="polite"></p><div id="v7HistoryList"></div><button type="button" class="btn small" id="v7HistoryMore" hidden>More versions</button><button type="button" class="btn small" id="v7HistoryClose">Close history</button></section>
         </div>
         <div class="section-card"><h3>New v5 Timeline Templates</h3><p class="help">The Version 4 turn-based library was intentionally replaced. Every template below uses continuous movement tracks and an independent puck route.</p><div id="builtinPlayList"></div></div>
         <div class="section-card"><h3>Local Plays &amp; Recovery</h3><div id="userPlayList"></div></div>
@@ -1748,7 +1749,7 @@ let ui={tool:"select",selectedType:null,selectedId:null,playhead:0,playing:false
 let drawUndo=[],drawRedo=[];
 let autosaveTimer=0;
 function scheduleSave(){clearTimeout(autosaveTimer);autosaveTimer=setTimeout(saveSession,250)}
-function saveSession(){try{syncActiveVariation();localStorage.setItem(SESSION_KEY,JSON.stringify(state));localStorage.setItem(PLAYBOOK_KEY,JSON.stringify({name:state.playbookName,logo:state.playbookLogo,plays:userPlays}))}catch(e){console.warn("Autosave failed",e)}v7ScheduleTeamSync()}
+function saveSession(){try{syncActiveVariation();localStorage.setItem(SESSION_KEY,JSON.stringify(state));localStorage.setItem(PLAYBOOK_KEY,JSON.stringify({name:state.playbookName,logo:state.playbookLogo,plays:userPlays}))}catch(e){console.warn("Autosave failed",e)}v7ScheduleTeamSync();v7ObserveDraft()}
 function restore(){
   try{
     const raw=localStorage.getItem(SESSION_KEY)||localStorage.getItem(LEGACY_SESSION_KEY_V67)||localStorage.getItem(LEGACY_SESSION_KEY_V66)||localStorage.getItem(LEGACY_SESSION_KEY_V65)||localStorage.getItem(LEGACY_SESSION_KEY_V64)||localStorage.getItem(LEGACY_SESSION_KEY_V63)||localStorage.getItem(LEGACY_SESSION_KEY_V62)||localStorage.getItem(LEGACY_SESSION_KEY_V61)||localStorage.getItem(LEGACY_SESSION_KEY_V60)||localStorage.getItem(LEGACY_SESSION_KEY_V510)||localStorage.getItem(LEGACY_SESSION_KEY_V59)||localStorage.getItem(LEGACY_SESSION_KEY_V58)||localStorage.getItem(LEGACY_SESSION_KEY_V57)||localStorage.getItem(LEGACY_SESSION_KEY)||localStorage.getItem(LEGACY_SESSION_KEY_V55)||localStorage.getItem(LEGACY_SESSION_KEY_V54)||localStorage.getItem(LEGACY_SESSION_KEY_V53)||localStorage.getItem(LEGACY_SESSION_KEY_V52)||localStorage.getItem(LEGACY_SESSION_KEY_V51)||localStorage.getItem(LEGACY_SESSION_KEY_V50);
@@ -2275,7 +2276,8 @@ function exportPlaybook(){syncActiveVariation();const payload={format:"BOTD-HOCK
 async function importPlaybookFile(file){try{const data=JSON.parse(await file.text());if(data.format!=="BOTD-HOCKEY-PLAYBOOK-V5"||!Array.isArray(data.plays))throw new Error("This is not a Version 5 playbook file.");state.playbookName=data.name||state.playbookName;state.playbookLogo=data.logo||state.playbookLogo;userPlays=data.plays;renderAll();saveSession();toast(`Imported ${userPlays.length} Version 5 play${userPlays.length===1?"":"s"}.`)}catch(e){toast(e.message||"Could not import playbook.",4200)}}
 
 /* V7 local-first cloud playbook UI: source JSON is only fetched by a paid coach. */
-const v7Cloud={books:[],plays:[],bookId:null,playId:null,revision:0,activeTitle:null,loaded:false,busy:false,generation:0};
+const v7Cloud={books:[],plays:[],bookId:null,playId:null,revision:0,committedVersion:0,activeTitle:null,previewSource:null,loaded:false,busy:false,generation:0};
+const v7Draft={started:false,timer:0,baseline:null,lastSynced:null,lastCommitted:null,observed:null,recoveryId:null,conflict:false,retryAfter:0,commitRequested:false,historyPlayId:null};
 const v7RecoveryPrefix=ACCOUNT_STORAGE_NAMESPACE+".recovery.play.";
 function v7SaveRecovery(play){try{localStorage.setItem(v7RecoveryPrefix+play.id,JSON.stringify(play));return true}catch(error){console.warn("Recovery storage failed",error);return false}}
 function v7ClearRecovery(play){try{localStorage.removeItem(v7RecoveryPrefix+play.id)}catch{}}
@@ -2286,9 +2288,113 @@ function v7CloudStatus(message){
   const node=$("#v7CloudStatus");
   if(node)node.textContent=message;
 }
-function v7CloudResetActive(){
-  v7Cloud.generation++;v7Cloud.playId=null;v7Cloud.revision=0;v7Cloud.activeTitle=null;
+function v7DraftFingerprint(play,kind){
+  const value={...play};delete value.id;delete value.savedAt;
+  return JSON.stringify({kind,content:value},(_k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v)
 }
+function v7DraftSnapshot(name=v7Cloud.activeTitle||"Untitled workspace"){
+  const play=snapshotPlay(name),kind=$("#v7CloudKind")?.value==="drill"?"drill":"play";
+  return {play,kind,fingerprint:v7DraftFingerprint(play,kind)}
+}
+function v7DraftStatus(label,tone="",detail=label){
+  const node=$("#v7CloudStatus");if(node)node.textContent=detail;
+  if(window.parent!==window)window.parent.postMessage({source:"botd-editor",type:"save-status",label,tone,detail},location.origin)
+}
+function v7DraftKey(){return ACCOUNT_STORAGE_NAMESPACE+".activeDraft.v1"}
+function v7PersistDraftContext(fingerprint){
+  if(!v7Draft.started||v7DeviceMode!=="edit")return;
+  try{
+    if(!v7Cloud.playId){localStorage.removeItem(v7DraftKey());return}
+    localStorage.setItem(v7DraftKey(),JSON.stringify({id:v7Cloud.playId,revision:v7Cloud.revision,version:v7Cloud.committedVersion,title:v7Cloud.activeTitle,bookId:v7Cloud.bookId,kind:$("#v7CloudKind")?.value==="drill"?"drill":"play",fingerprint,synced:fingerprint===v7Draft.lastSynced,committed:fingerprint===v7Draft.lastCommitted,conflict:v7Draft.conflict,recoveryId:v7Draft.recoveryId}))
+  }catch(error){console.warn("Draft context storage failed",error)}
+}
+function v7StoreDraftRecovery(snapshot,addToList=false){
+  if(!v7Draft.recoveryId)v7Draft.recoveryId=uid("draft");
+  const play={...snapshot.play,id:v7Draft.recoveryId};
+  const ok=v7SaveRecovery(play);
+  if(ok&&addToList){
+    const index=userPlays.findIndex(p=>p.id===play.id);
+    if(index<0)userPlays.push(play);else userPlays[index]=play;
+    try{renderPlaybook()}catch{}
+  }
+  return ok
+}
+function v7ClearDraftRecovery(){
+  if(!v7Draft.recoveryId)return;
+  v7ClearRecovery({id:v7Draft.recoveryId});
+  const index=userPlays.findIndex(p=>p.id===v7Draft.recoveryId);if(index>=0){userPlays.splice(index,1);try{renderPlaybook()}catch{}}
+}
+function v7DraftMarkClean({synced=false,committed=false}={}){
+  const current=v7DraftSnapshot();
+  v7Draft.baseline=current.fingerprint;v7Draft.observed=current.fingerprint;
+  v7Draft.lastSynced=synced?current.fingerprint:null;v7Draft.lastCommitted=committed?current.fingerprint:null;
+  v7Draft.conflict=false;v7Draft.retryAfter=0;
+  if(v7Draft.started)v7PersistDraftContext(current.fingerprint)
+}
+function v7ProtectWorkspace(force=false){
+  if(!v7Draft.started||v7DeviceMode!=="edit")return true;
+  try{
+    const current=v7DraftSnapshot(),safe=v7Cloud.playId?v7Draft.lastSynced:v7Draft.baseline;
+    if(!force&&current.fingerprint===safe)return true;
+    if(v7StoreDraftRecovery(current,true))return true;
+    if(!force&&current.fingerprint===v7Draft.baseline)return true;
+    toast("Cannot protect unsaved work. Export your play or restore local storage before replacing the workspace.",10000);return false
+  }catch(error){toast("Could not protect workspace: "+error.message,10000);return false}
+}
+function v7ObserveDraft(){
+  if(!v7Draft.started||v7DeviceMode!=="edit")return;
+  try{
+    const current=v7DraftSnapshot();
+    if(v7Draft.baseline===null){v7DraftMarkClean();return}
+    const safe=v7Cloud.playId?v7Draft.lastSynced:v7Draft.baseline;
+    if(current.fingerprint===safe){
+      clearTimeout(v7Draft.timer);v7Draft.timer=0;v7Draft.observed=current.fingerprint;
+      if(v7Cloud.playId&&!v7Cloud.busy&&!v7Draft.conflict){v7ClearDraftRecovery();v7DraftStatus(current.fingerprint===v7Draft.lastCommitted?"Version "+v7Cloud.committedVersion+" saved":"Draft saved","saved")}
+      v7PersistDraftContext(current.fingerprint);return
+    }
+    if(current.fingerprint!==v7Draft.observed){
+      v7Draft.observed=current.fingerprint;
+      const local=v7StoreDraftRecovery(current);
+      v7DraftStatus(local?(v7Cloud.playId?"Changes pending":"Unsaved · local backup"):"Local backup failed",local?"pending":"error",local?"Your current changes are backed up on this device.":"Local recovery storage is unavailable. Save or export your play.");
+      v7PersistDraftContext(current.fingerprint)
+    }
+    if(!v7Cloud.playId||v7Draft.conflict||v7Cloud.busy)return;
+    clearTimeout(v7Draft.timer);
+    v7Draft.timer=setTimeout(()=>{v7Draft.timer=0;v7CloudSave(false,true)},Math.max(2400,v7Draft.retryAfter-Date.now()))
+  }catch(error){v7DraftStatus("Save warning","warning",error.message)}
+}
+function v7CloudResetActive(){
+  clearTimeout(v7Draft.timer);v7Draft.timer=0;
+  v7Cloud.generation++;v7Cloud.playId=null;v7Cloud.revision=0;v7Cloud.committedVersion=0;v7Cloud.activeTitle=null;v7Cloud.previewSource=null;
+  v7Draft.baseline=null;v7Draft.lastSynced=null;v7Draft.lastCommitted=null;v7Draft.observed=null;v7Draft.recoveryId=null;v7Draft.conflict=false;v7Draft.retryAfter=0;v7Draft.commitRequested=false;
+  if(v7Draft.started){try{if(v7DeviceMode==="edit")localStorage.removeItem(v7DraftKey())}catch{}v7DraftStatus("New workspace")}
+}
+function v7AttachDraft(play,kind,draftChanged=false){
+  v7Cloud.playId=play.id||play.play_id;v7Cloud.revision=play.revision;v7Cloud.committedVersion=play.committed_version||1;v7Cloud.activeTitle=play.title||v7Cloud.activeTitle;
+  v7Cloud.previewSource=null;$("#v7CloudKind").value=kind==="drill"?"drill":"play";
+  v7DraftMarkClean({synced:true,committed:!draftChanged});
+  v7DraftStatus(draftChanged?"Draft saved":"Version "+v7Cloud.committedVersion+" saved","saved")
+}
+function v7StartDraftEngine(){
+  // Read the saved association before markClean removes an inactive association.
+  let saved=null;try{saved=JSON.parse(localStorage.getItem(v7DraftKey())||"null")}catch{}
+  v7Draft.started=true;v7DraftMarkClean();
+  if(v7DeviceMode!=="edit")return;
+  try{
+    if(saved?.id&&/^[0-9a-f-]{36}$/i.test(saved.id)&&Number.isSafeInteger(saved.revision)&&saved.revision>0&&typeof saved.title==="string"){
+      const kind=$("#v7CloudKind").value;$("#v7CloudKind").value=saved.kind==="drill"?"drill":"play";
+      const current=v7DraftSnapshot(saved.title);
+      if(current.fingerprint===saved.fingerprint){
+        v7Cloud.playId=saved.id;v7Cloud.bookId=saved.bookId||null;v7Cloud.activeTitle=saved.title;v7Cloud.revision=saved.revision;v7Cloud.committedVersion=saved.version||1;
+        v7Draft.baseline=current.fingerprint;v7Draft.observed=current.fingerprint;v7Draft.lastSynced=saved.synced?current.fingerprint:null;v7Draft.lastCommitted=saved.committed?current.fingerprint:null;v7Draft.recoveryId=saved.recoveryId||null;v7Draft.conflict=saved.conflict===true;
+        v7DraftStatus(v7Draft.conflict?"Sync conflict":saved.synced?(saved.committed?"Version "+v7Cloud.committedVersion+" saved":"Draft saved"):"Local draft recovered",v7Draft.conflict?"warning":saved.synced?"saved":"pending");
+        v7PersistDraftContext(current.fingerprint);
+        if(!saved.synced&&!v7Draft.conflict)v7ObserveDraft()
+      }else{$("#v7CloudKind").value=kind;v7DraftMarkClean();v7DraftStatus("Local workspace","warning","Local workspace could not be matched to a saved cloud draft. Use Open or Save As.")}
+    }
+  }catch(error){console.warn("Resume draft unavailable",error)}
+}
+
 async function v7CloudApi(method,path,payload){
   const response=await fetch("/api/cloud"+path,{
     method,credentials:"same-origin",
@@ -2328,11 +2434,12 @@ function v7CloudRender(){
     const card=document.createElement("div");card.className="play-card";
     const label=document.createElement("h4");label.textContent=play.title;
     const details=document.createElement("p");
-    details.textContent=(play.kind==="drill"?"Drill":"Play")+" · Revision "+play.revision;
+    details.textContent=(play.kind==="drill"?"Drill":"Play")+" · Version "+(play.committed_version||1);
     const load=document.createElement("button");load.type="button";
     load.className="btn small primary";load.textContent="Open";
     load.dataset.cloudPlayId=play.id;
-    card.append(label,details,load);root.appendChild(card);
+    const history=document.createElement("button");history.type="button";history.className="btn small";history.textContent="History";history.dataset.cloudHistoryId=play.id;
+    card.append(label,details,load,history);root.appendChild(card);
   }
 }
 async function v7CloudRefreshPlays(){
@@ -2351,7 +2458,6 @@ async function v7CloudRefreshBooks(force){
     v7Cloud.books=Array.isArray(result.playbooks)?result.playbooks:[];
     if(!v7Cloud.books.some(book=>book.id===v7Cloud.bookId)){
       v7Cloud.bookId=v7Cloud.books[0]?.id||null;
-      v7CloudResetActive();
     }
     v7Cloud.loaded=true;
     await v7CloudRefreshPlays();
@@ -2367,27 +2473,34 @@ async function v7CloudNewBook(){
   try{
     const result=await v7CloudApi("POST","/playbooks",{name:name.trim()});
     v7Cloud.bookId=result.playbook?.id||null;
-    v7CloudResetActive();
     v7Cloud.loaded=false;
     await v7CloudRefreshBooks(true);
     toast("Cloud playbook created.");
   }catch(error){v7CloudStatus("Could not create playbook: "+error.message)}
 }
-async function v7CloudSave(asCopy){
-  if(v7Cloud.busy){v7SaveNotice("A cloud operation is already running. Please try again.");return false}
+async function v7CloudSave(asCopy,automatic=false){
+  if(v7DeviceMode!=="edit")return false;
+  if(v7Cloud.busy){
+    if(!automatic&&!asCopy){v7Draft.commitRequested=true;v7DraftStatus("Commit queued","pending");return false}
+    if(!automatic)v7SaveNotice("A cloud operation is already running. Please try again.");
+    return false
+  }
+  if(automatic&&(!v7Cloud.playId||v7Draft.conflict))return false;
+  if(!asCopy&&v7Draft.conflict){if(!automatic)v7SaveNotice("Synchronization conflict. Use Save As to preserve your changes or reopen the cloud draft.");return false}
   const create=asCopy===true||!v7Cloud.playId;
   const defaultName=v7Cloud.activeTitle||"New hockey "+($("#v7CloudKind")?.value==="drill"?"drill":"play");
   const name=create?prompt("Name this play or drill:",defaultName):v7Cloud.activeTitle;
   if(!name?.trim())return false;
-  const play=snapshotPlay(name.trim());
-  const kind=$("#v7CloudKind")?.value==="drill"?"drill":"play";
-  const generation=v7Cloud.generation;
-  const activeId=v7Cloud.playId,expectedRevision=v7Cloud.revision;
+  const snapshot=v7DraftSnapshot(name.trim()),play=snapshot.play,kind=snapshot.kind;
+  if(automatic&&snapshot.fingerprint===v7Draft.lastSynced)return true;
+  const generation=v7Cloud.generation,activeId=v7Cloud.playId,expectedRevision=v7Cloud.revision,oldVersion=v7Cloud.committedVersion;
+  const source=v7Cloud.previewSource?{sourceVersionId:v7Cloud.previewSource}:asCopy&&activeId?{sourcePlayId:activeId,sourceVersionNumber:oldVersion}:{};
   let bookId=v7Cloud.bookId;
-  const backedUp=v7SaveRecovery(play);
-  v7Cloud.busy=true;v7SaveNotice("Saving play to cloud…");
+  const backedUp=automatic?v7StoreDraftRecovery(snapshot):v7SaveRecovery(play);
+  v7Cloud.busy=true;clearTimeout(v7Draft.timer);v7Draft.timer=0;
+  v7DraftStatus(automatic?"Saving draft…":"Committing version…","pending");
   try{
-    if(!bookId){
+    if(create&&!bookId){
       const list=await v7CloudApi("GET","/playbooks");
       v7Cloud.books=Array.isArray(list.playbooks)?list.playbooks:[];
       bookId=v7Cloud.books[0]?.id||null;
@@ -2396,40 +2509,60 @@ async function v7CloudSave(asCopy){
         if(!created.playbook?.id)throw new Error("The cloud playbook was not created.");
         v7Cloud.books.push(created.playbook);bookId=created.playbook.id;
       }
-      if(generation===v7Cloud.generation)v7Cloud.bookId=bookId;
     }
     const result=create
-      ?await v7CloudApi("POST","/plays",{playbookId:bookId,title:name.trim(),kind,content:play})
-      :await v7CloudApi("PUT","/plays/"+activeId,{
-        expectedRevision:expectedRevision,title:name.trim(),content:play
-      });
-    if(!result.play?.play_id||!Number.isInteger(result.play.revision)||result.play.revision<1)throw new Error("The server did not confirm the saved play.");
+      ?await v7CloudApi("POST","/plays",{playbookId:bookId,title:name.trim(),kind,content:play,...source})
+      :await v7CloudApi("PUT","/plays/"+activeId,{expectedRevision:expectedRevision,title:name.trim(),kind,content:play,commit:!automatic});
+    if(!result.play?.play_id||!Number.isInteger(result.play.revision)||result.play.revision<1||!Number.isInteger(result.play.committed_version)||result.play.committed_version<1)throw new Error("The server did not confirm the saved play and version.");
     if(generation===v7Cloud.generation){
-      v7Cloud.playId=result.play.play_id;v7Cloud.revision=result.play.revision;v7Cloud.activeTitle=name.trim();v7Cloud.bookId=bookId;
+      v7Cloud.playId=result.play.play_id;v7Cloud.revision=result.play.revision;v7Cloud.committedVersion=result.play.committed_version;v7Cloud.activeTitle=name.trim();v7Cloud.bookId=bookId;v7Cloud.previewSource=null;
+      v7Draft.lastSynced=snapshot.fingerprint;v7Draft.baseline=snapshot.fingerprint;
+      if(!automatic)v7Draft.lastCommitted=snapshot.fingerprint;
+      v7Draft.conflict=false;v7Draft.retryAfter=0;
+      const current=v7DraftSnapshot();
+      if(current.fingerprint===snapshot.fingerprint)v7ClearDraftRecovery();
+      v7PersistDraftContext(current.fingerprint);
+      v7DraftStatus(automatic?"Draft saved":"Version "+result.play.committed_version+" saved","saved");
     }
-    v7ClearRecovery(play);
-    v7SaveNotice("Saved to Cloud: "+name.trim()+" (revision "+result.play.revision+").");
-    try{await v7CloudRefreshPlays()}catch(error){v7CloudStatus("Saved to Cloud. Refresh the library to see the saved play.")}
+    if(!automatic){
+      v7ClearRecovery(play);
+      v7SaveNotice("Saved to Cloud: "+name.trim()+" (version "+result.play.committed_version+").");
+      try{await v7CloudRefreshPlays()}catch(error){v7CloudStatus("Saved to Cloud. Refresh the library to see the saved play.")}
+    }
     return true;
   }catch(error){
-    if(!userPlays.some(item=>item.id===play.id))userPlays.push(play);
-    try{renderPlaybook()}catch{}
-    if(!backedUp){try{v7DownloadRecovery(play);v7SaveNotice("Cloud save failed and local recovery storage is unavailable. JSON backup download requested. "+error.message)}catch{v7SaveNotice("SAVE FAILED — cloud and local storage unavailable. Keep this page open and export your work. "+error.message)}}
-    else if(error.status===409)v7SaveNotice("Cloud conflict — recovery copy saved locally. Use Save As to preserve your changes online.");
-    else v7SaveNotice("Saved locally only — cloud save failed: "+error.message+". Retry Save Play.");
+    if(generation===v7Cloud.generation){
+      if(error.code==="revision_conflict"){v7Draft.conflict=true;v7DraftStatus("Sync conflict","warning","Cloud draft changed elsewhere. Your local changes are retained; use Save As or reopen the cloud draft.")}
+      else{v7Draft.retryAfter=Date.now()+15000;v7DraftStatus(backedUp?"Saved locally only":"Save failed",backedUp?"warning":"error",error.message)}
+      v7PersistDraftContext(v7DraftSnapshot().fingerprint)
+    }
+    if(automatic){if(!backedUp)v7DraftStatus("Backup unavailable","error","Cloud and local recovery failed. Keep this page open and export your work.")}
+    else{
+      if(!userPlays.some(item=>item.id===play.id))userPlays.push(play);
+      try{renderPlaybook()}catch{}
+      if(!backedUp){try{v7DownloadRecovery(play);v7SaveNotice("Cloud save failed and local recovery storage is unavailable. JSON backup download requested. "+error.message)}catch{v7SaveNotice("SAVE FAILED — cloud and local storage unavailable. Keep this page open and export your work. "+error.message)}}
+      else if(error.status===409)v7SaveNotice("Cloud conflict — recovery copy saved locally. Use Save As to preserve your changes online.");
+      else v7SaveNotice("Saved locally only — cloud save failed: "+error.message+". Retry Save Play.");
+    }
     return false;
-  }finally{v7Cloud.busy=false}
+  }finally{
+    v7Cloud.busy=false;
+    const commit=v7Draft.commitRequested&&generation===v7Cloud.generation;v7Draft.commitRequested=false;
+    if(commit&&!v7Draft.conflict&&v7DeviceMode==="edit")setTimeout(()=>v7CloudSave(false),0);
+    else v7ObserveDraft()
+  }
 }
 async function v7CloudOpenPlay(playId){
   if(v7Cloud.busy){v7SaveNotice("A cloud operation is already running.");return}
   if(!confirm("Open this cloud play? Your current workspace will be replaced. Save any unsynced edits first."))return;
+  const generation=v7Cloud.generation;
   v7CloudStatus("Downloading cloud play…");
   try{
     const result=await v7CloudApi("GET","/plays/"+playId),play=result.play;
+    if(generation!==v7Cloud.generation)return;
     if(loadPlay({...play.content,name:play.title})===false){v7CloudStatus("Play not opened: roster is incompatible. See the roster warning and add missing participants.");return}
-    v7Cloud.playId=play.id;v7Cloud.revision=play.revision;v7Cloud.activeTitle=play.title;
-    $("#v7CloudKind").value=play.kind==="drill"?"drill":"play";
-    v7CloudStatus("Opened "+play.title+" (revision "+play.revision+"). Use Save Play to save changes online.");
+    v7AttachDraft(play,play.kind,result.draftChanged===true);
+    v7CloudStatus("Opened "+play.title+". Changes sync automatically; Save Play commits a version.");
   }catch(error){v7CloudStatus("Could not open cloud play: "+error.message)}
 }
 async function v7CloudImportLocal(){
@@ -2548,8 +2681,86 @@ async function v7SaveTeamProfile(){
     else{sync.retryAfter=Date.now()+15000;v7TeamProfileStatus("Team profile not yet synced: "+error.message)}
   }finally{sync.busy=false;v7ScheduleTeamSync()}
 }
+let v7HistoryOffset=0,v7HistoryRequest=0,v7HistoryPlay=null;
+function v7HistoryText(message){const node=$("#v7HistoryStatus");if(node)node.textContent=message}
+async function v7OpenHistory(playId,more=false){
+  const request=++v7HistoryRequest;
+  if(!more){v7HistoryPlay=playId;v7HistoryOffset=0;$("#v7HistoryList").replaceChildren()}
+  $("#v7HistoryPanel").hidden=false;v7HistoryText("Loading version history…");
+  try{
+    const result=await v7CloudApi("GET","/plays/"+playId+"/versions?offset="+v7HistoryOffset);
+    if(request!==v7HistoryRequest||v7HistoryPlay!==playId)return;
+    const list=$("#v7HistoryList");
+    if(!more){
+      const sources=(result.sources||[]).map(s=>s.botd_play_versions?"Derived from "+s.botd_play_versions.title+" · version "+s.botd_play_versions.version_number:"Derived from a saved source version");
+      $("#v7HistoryTitle").textContent="Version History";
+      v7HistoryText((sources.length?sources.join(" · ")+" · ":"Original play · ")+"Latest committed version "+result.play.committed_version)
+    }else v7HistoryText("Version history · latest committed version "+result.play.committed_version);
+    for(const version of result.versions||[]){
+      const card=document.createElement("div");card.className="play-card";
+      const title=document.createElement("h4");title.textContent="Version "+version.version_number+" · "+version.title;
+      const detail=document.createElement("p");detail.textContent=new Date(version.created_at).toLocaleString();
+      const actions=document.createElement("div");actions.className="button-row";
+      for(const [label,action] of [["Preview","preview"],["Restore","restore"],["Fork version","fork"]]){
+        const button=document.createElement("button");button.type="button";button.className="btn small"+(action==="preview"?" primary":"");button.textContent=label;
+        button.dataset.historyAction=action;button.dataset.versionId=version.id;button.dataset.historyPlayId=playId;button.addEventListener("click",()=>v7HistoryAction(playId,version.id,action));
+        actions.append(button)
+      }
+      card.append(title,detail,actions);list.append(card)
+    }
+    v7HistoryOffset=result.nextOffset;$("#v7HistoryMore").hidden=v7HistoryOffset===null
+  }catch(error){v7HistoryText(error.message)}
+}
+async function v7HistoryAction(playId,versionId,action){
+  if(v7Cloud.busy)return toast("A cloud operation is already running.");
+  if(action!=="preview"&&v7DeviceMode!=="edit")return toast("Take over editing to change the playbook.");
+  const path="/plays/"+playId+"/versions/"+versionId;
+  const generation=v7Cloud.generation;
+  v7Cloud.busy=true;
+  try{
+    if(action==="fork"){
+      if(!v7Cloud.bookId)throw new Error("Select a destination playbook first.");
+      const source=await v7CloudApi("GET",path),name=prompt("Name the fork:",source.version.title+" (Fork)");
+      if(!name?.trim())return;
+      const result=await v7CloudApi("POST",path+"/fork",{playbookId:v7Cloud.bookId,title:name.trim()});
+      if(!result.play?.play_id)throw new Error("Fork was not confirmed.");
+      await v7CloudRefreshPlays();v7HistoryText("Created an independent fork of version "+source.version.version_number+".");return
+    }
+    const data=await v7CloudApi("GET",path),version=data.version;
+    if(generation!==v7Cloud.generation)return;
+    v7BindPlay({...version.content,name:version.title},state);
+    if(action==="preview"){
+      if(!confirm("Preview this saved version? The current workspace will be replaced after protecting any unsaved changes."))return;
+      if(loadPlay({...version.content,name:version.title})===false)return;
+      v7Cloud.previewSource=version.id;$("#v7CloudKind").value=version.kind==="drill"?"drill":"play";v7DraftMarkClean();
+      v7DraftStatus("Version "+version.version_number+" preview","warning","Historical preview is detached from the original. Save Play creates an independent copy with lineage.");return
+    }
+    const latest=await v7CloudApi("GET","/plays/"+playId);
+    if(generation!==v7Cloud.generation)return;
+    if(v7Cloud.playId===playId&&v7Cloud.revision!==latest.play.revision)throw new Error("Cloud draft changed. Reopen it before restoring.");
+    if(!confirm("Restore version "+version.version_number+"? This creates a new committed version. Existing history is preserved."))return;
+    if(!v7ProtectWorkspace(true))return;
+    // Restoring replaces the server working draft even if it is not the open board.
+    if(latest.draftChanged){
+      const backup={...v7NeutralPlay(latest.play.content,state),id:uid("draft"),name:latest.play.title+" (before restore)"};
+      if(!v7SaveRecovery(backup))throw new Error("Cannot protect the current cloud draft locally. Restore cancelled.");
+      userPlays.push(backup);try{renderPlaybook()}catch{}
+    }
+    const restored=await v7CloudApi("POST",path+"/restore",{expectedRevision:latest.play.revision});
+    if(!restored.play?.play_id)throw new Error("Restore was not confirmed.");
+    if(generation===v7Cloud.generation&&loadPlay({...version.content,name:version.title})!==false){
+      v7AttachDraft({id:playId,title:version.title,revision:restored.play.revision,committed_version:(latest.play.committed_version||1)+1},version.kind,false)
+    }
+    await v7CloudRefreshPlays();await v7OpenHistory(playId);
+    toast("Restored as a new committed version.")
+  }catch(error){v7HistoryText(error.message);toast(error.message,6500)}
+  finally{v7Cloud.busy=false;v7ObserveDraft()}
+}
 function v7CloudInstall(){
   v7RecoverLocalPlays();
+  $("#v7HistoryClose")?.addEventListener("click",()=>{v7HistoryRequest++;$("#v7HistoryPanel").hidden=true});
+  $("#v7HistoryMore")?.addEventListener("click",()=>{if(v7HistoryPlay&&v7HistoryOffset!==null)v7OpenHistory(v7HistoryPlay,true)});
+  $("#v7CloudKind")?.addEventListener("change",scheduleSave);
   $("#v7TeamProfileSave")?.addEventListener("click",v7SaveTeamProfile);
   $("#v7TeamProfileLoad")?.addEventListener("click",()=>v7LoadTeamProfile(true));
   $("#v7CloudNewBook")?.addEventListener("click",v7CloudNewBook);
@@ -2560,11 +2771,12 @@ function v7CloudInstall(){
   $("#v7CloudBookSelect")?.addEventListener("change",event=>{
     if(v7Cloud.busy){event.target.value=v7Cloud.bookId||"";return}
     v7Cloud.bookId=event.target.value||null;
-    v7CloudResetActive();
     v7Cloud.plays=[];v7CloudRender();
     v7CloudRefreshPlays().catch(error=>v7CloudStatus(error.message));
   });
   $("#v7CloudPlayList")?.addEventListener("click",event=>{
+    const historyId=event.target.closest("[data-cloud-history-id]")?.dataset.cloudHistoryId;
+    if(historyId){v7OpenHistory(historyId);return}
     const id=event.target.closest("[data-cloud-play-id]")?.dataset.cloudPlayId;
     if(id)v7CloudOpenPlay(id);
   });
@@ -10024,7 +10236,7 @@ function v714RepairLegacyStaffPlacements(){
 const v714InitBeforeStaffFix=init;
 init=function(){v714InitBeforeStaffFix();v714RepairLegacyStaffPlacements()};
 const v714LoadPlayBeforeStaffFix=loadPlay;
-loadPlay=function(play){let bound;try{bound=v7BindPlay(play,state)}catch(error){toast(error.message,10000);return false}v714LoadPlayBeforeStaffFix(bound);v714RepairLegacyStaffPlacements();return true};
+loadPlay=function(play){let bound;try{bound=v7BindPlay(play,state)}catch(error){toast(error.message,10000);return false}if(!v7ProtectWorkspace())return false;v714LoadPlayBeforeStaffFix(bound);v714RepairLegacyStaffPlacements();if(v7Draft.started)v7DraftMarkClean();return true};
 
 init();
 v682SetupGlowRangeEvents();
@@ -11901,7 +12113,7 @@ changeView=function(view){v720ClearAnnouncement();return v720OldChangeView(view)
 const v720OldHalfSide=v59ChangeHalfSide;
 v59ChangeHalfSide=function(side){v720ClearAnnouncement();return v720OldHalfSide(side)};
 const v720OldNewBoard=newBoard;
-newBoard=function(){v720ClearAnnouncement();return v720OldNewBoard()};
+newBoard=function(){if(!v7ProtectWorkspace())return false;v7CloudResetActive();v720ClearAnnouncement();const result=v720OldNewBoard();if(v7Draft.started)v7DraftMarkClean();return result};
 const v720OldRestore=restoreSnapshot;
 restoreSnapshot=function(raw){v720ClearAnnouncement();return v720OldRestore(raw)};
 const v720OldBench=returnToBench;
@@ -12265,15 +12477,16 @@ function v7SetDeviceMode(mode){
   if(!["edit","view","blocked"].includes(mode))return;
   const previous=v7DeviceMode;v7DeviceMode=mode;
   if(previous==="edit"&&mode!=="edit"){
+    clearTimeout(v7Draft.timer);v7Draft.timer=0;
     try{const recovery=snapshotPlay("Editing session recovery");if(v7SaveRecovery(recovery)){if(!userPlays.some(p=>p.id===recovery.id))userPlays.push(recovery)}saveSession()}catch(error){console.warn("Session recovery",error)}
     try{stopPlayback()}catch{}
   }
   document.body.dataset.botdDeviceMode=mode;
   const banner=document.getElementById("v7DeviceNotice");if(banner){banner.hidden=mode==="edit";banner.textContent=mode==="blocked"?"Session ended — transfer your session to continue.":"View mode · editing is active on another device."}
-  if(mode==="edit"&&previous!=="edit"){v7LoadTeamProfile(false);v7ScheduleTeamSync()}
+  if(mode==="edit"&&previous!=="edit"){v7LoadTeamProfile(false);v7ScheduleTeamSync();v7ObserveDraft()}
 }
 function v7ViewerAllowed(target){
-  return !!target?.closest?.('.transport,#playSpeed,#toolbarRoutes,#toolbarRouteMode,.route-toggle,#timelineVariationSelect,#timelineTakeSelect,#timelineToggleBtn,#viewBadge,#halfEndPill,#leftDrawerHandle,#benchDrawerToggle,#fullscreenBottomBtn,#focusBtn,.tab-btn,#v7CloudBookSelect,#v7CloudRefresh,[data-cloud-play-id],[data-load-builtin],[data-load-user],#showRoutes,#routeMode');
+  return !!target?.closest?.('.transport,#playSpeed,#toolbarRoutes,#toolbarRouteMode,.route-toggle,#timelineVariationSelect,#timelineTakeSelect,#timelineToggleBtn,#viewBadge,#halfEndPill,#leftDrawerHandle,#benchDrawerToggle,#fullscreenBottomBtn,#focusBtn,.tab-btn,#v7CloudBookSelect,#v7CloudRefresh,[data-cloud-play-id],[data-cloud-history-id],[data-history-action="preview"],#v7HistoryClose,#v7HistoryMore,[data-load-builtin],[data-load-user],#showRoutes,#routeMode');
 }
 function v7DeviceInputGuard(event){
   if(v7DeviceMode==="edit")return;
@@ -12285,6 +12498,8 @@ function v7DeviceInputGuard(event){
 }
 for(const kind of ["pointerdown","pointermove","pointerup","click","dblclick","input","change","keydown","keyup","dragstart","drop"])window.addEventListener(kind,v7DeviceInputGuard,{capture:true});
 
+// Resume only a matching local workspace; revision CAS protects against stale devices.
+if(window.__BOTD_READY){v7StartDraftEngine();window.addEventListener("online",()=>{v7Draft.retryAfter=0;v7ObserveDraft()});window.addEventListener("pagehide",()=>{try{saveSession();if(v7DeviceMode==="edit"&&v7Draft.started){const current=v7DraftSnapshot();if(current.fingerprint!==(v7Cloud.playId?v7Draft.lastSynced:v7Draft.baseline))v7StoreDraftRecovery(current)}}catch{}});window.addEventListener("beforeunload",event=>{if(v7DeviceMode!=="edit"||!v7Draft.started)return;try{const current=v7DraftSnapshot();if(current.fingerprint!==(v7Cloud.playId?v7Draft.lastSynced:v7Draft.baseline)&&!v7StoreDraftRecovery(current)){event.preventDefault();event.returnValue=""}}catch{event.preventDefault();event.returnValue=""}})}
 // Account profile startup and reconnection: initialize once, then sync only changes.
 if(window.__BOTD_READY){const notice=document.createElement("div");notice.id="v7DeviceNotice";notice.style.cssText="position:fixed;top:0;left:0;right:0;z-index:10001;background:#ffd75d;color:#111;text-align:center;padding:5px;font-weight:700;pointer-events:none";document.body.append(notice);v7SetDeviceMode(v7DeviceMode==="unverified"?"blocked":v7DeviceMode);v7LoadTeamProfile(false);window.addEventListener("online",()=>v7LoadTeamProfile(false));window.addEventListener("focus",()=>{if(!v7TeamProfile.blocked)v7LoadTeamProfile(false)});if(window.parent===window){const heartbeat=async()=>{try{const response=await fetch("/api/devices",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status",account:BOTD_ACCOUNT_ID})});const d=await response.json();v7SetDeviceMode(d.active?(d.editing?"edit":"view"):"blocked")}catch{v7SetDeviceMode("blocked")}};setInterval(heartbeat,30000)}}
 

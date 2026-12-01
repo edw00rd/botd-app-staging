@@ -59,24 +59,26 @@ for(const name of ["new-book","save","save-copy","import-local","select-book","p
 console.log("Cloud editor startup runtime smoke passed.");
 
 // Unified save must acknowledge the server and preserve an independent recovery copy on failure.
-const saveStart=script.indexOf("async function v7CloudSave(asCopy){");
+const saveStart=script.indexOf("async function v7CloudSave(asCopy,automatic=false){");
 const saveEnd=script.indexOf("\nasync function v7CloudOpenPlay",saveStart);
 assert.ok(saveStart>=0&&saveEnd>saveStart);
 assert.ok(script.includes("function saveCurrentPlay(){return v7CloudSave(false)}"));
-const runSave=async({fail=false,backup=true,existing=false}={})=>{
+const runSave=async({fail=false,backup=true,existing=false,automatic=false,asCopy=false}={})=>{
   const events=[],local=[],calls=[];
-  const c={v7Cloud:{books:[],bookId:existing?"book":null,playId:existing?"id":null,revision:existing?3:0,activeTitle:existing?"Drill":null,generation:0,busy:false},
-    $:()=>({value:"drill"}),prompt:()=>"Test Drill",snapshotPlay:name=>({id:"local",name}),userPlays:local,renderPlaybook:()=>{},
+  const c={v7DeviceMode:"edit",v7Draft:{conflict:false,lastSynced:null,lastCommitted:null,timer:0},clearTimeout:()=>{},setTimeout:()=>{},v7Cloud:{books:[],bookId:existing?"book":null,playId:existing?"id":null,revision:existing?3:0,committedVersion:existing?2:0,activeTitle:existing?"Drill":null,generation:0,busy:false},
+    $:()=>({value:"drill"}),prompt:()=>"Test Drill",snapshotPlay:name=>({id:"local",name}),v7DraftSnapshot:name=>({play:{id:"local",name:name||"Test Drill"},kind:"drill",fingerprint:"test-fingerprint"}),v7StoreDraftRecovery:()=>{events.push("backup");return backup},v7ClearDraftRecovery:()=>events.push("clear"),v7PersistDraftContext:()=>{},v7DraftStatus:x=>events.push(x),v7ObserveDraft:()=>{},userPlays:local,renderPlaybook:()=>{},
     v7SaveRecovery:()=>{events.push("backup");return backup},v7ClearRecovery:()=>events.push("clear"),v7DownloadRecovery:()=>events.push("download"),
     v7SaveNotice:x=>events.push(x),v7CloudStatus:x=>events.push(x),v7CloudRefreshPlays:async()=>{},
-    v7CloudApi:async(method,path,body)=>{calls.push({method,path,body});if(fail)throw new Error("offline");if(path==="/playbooks"&&method==="GET")return {playbooks:[]};if(path==="/playbooks")return {playbook:{id:"book",name:"My Playbook"}};return {play:{play_id:"id",revision:existing?4:1}}}};
-  const ok=await vm.runInNewContext(script.slice(saveStart,saveEnd)+"\nv7CloudSave(false);",c,{timeout:1000});return {ok,events,local,calls,c};
+    v7CloudApi:async(method,path,body)=>{calls.push({method,path,body});if(fail)throw new Error("offline");if(path==="/playbooks"&&method==="GET")return {playbooks:[]};if(path==="/playbooks")return {playbook:{id:"book",name:"My Playbook"}};return {play:{play_id:"id",revision:existing?4:1,committed_version:existing?(automatic?2:3):1}}}};
+  const ok=await vm.runInNewContext(script.slice(saveStart,saveEnd)+"\nv7CloudSave("+asCopy+","+automatic+");",c,{timeout:1000});return {ok,events,local,calls,c};
 };
 const fresh=await runSave();assert.equal(fresh.ok,true);assert.deepEqual(fresh.calls.map(x=>x.method+":"+x.path),["GET:/playbooks","POST:/playbooks","POST:/plays"]);assert.equal(fresh.events[0],"backup");assert.ok(fresh.events.some(x=>x.startsWith("Saved to Cloud:")));assert.ok(fresh.events.includes("clear"));
 const changed=await runSave({existing:true});assert.equal(changed.calls[0].method,"PUT");assert.equal(changed.calls[0].body.expectedRevision,3);
 const offline=await runSave({fail:true});assert.equal(offline.ok,false);assert.equal(offline.local.length,1);assert.ok(!offline.events.includes("clear"));assert.ok(offline.events.some(x=>x.startsWith("Saved locally only")));
 const full=await runSave({fail:true,backup:false});assert.ok(full.events.includes("download"));assert.ok(!full.events.some(x=>x.startsWith("Saved to Cloud:")));
-console.log("Unified Save Play recovery and cloud confirmation tests passed.");
+const autosaved=await runSave({existing:true,automatic:true});assert.equal(autosaved.calls[0].body.commit,false);assert.equal(autosaved.c.v7Cloud.committedVersion,2);assert.ok(autosaved.events.includes("Draft saved"));assert.equal(changed.calls[0].body.commit,true);
+const copied=await runSave({existing:true,asCopy:true});assert.equal(copied.calls[0].body.sourcePlayId,"id");assert.equal(copied.calls[0].body.sourceVersionNumber,2);
+console.log("Unified Save Play recovery, draft autosave and version lineage tests passed.");
 
 
 // Play JSON is team-neutral; bind role slots to the recipient's own roster.
@@ -120,3 +122,13 @@ const existingProfile=await profileHarness(profileA,{profile:profileB,revision:4
 const pendingProfile=await profileHarness(profileB,{profile:profileA,revision:4},profileA);assert.equal(pendingProfile.requests[1].body.expectedRevision,4);
 const other={...clone(profileA),teams:[{id:"A",name:"Other device"},{id:"B",name:"FLAMINGOS"}]};const conflict=await profileHarness(profileB,{profile:other,revision:5},profileA);assert.equal(conflict.env.sync.blocked,true);assert.equal(conflict.requests.length,1);
 console.log("Account team profile initialization, restore, pending sync and conflict checks passed.");
+
+// Restore a matching active association after a reload; read before clean resets storage.
+const draftStart=script.indexOf("function v7StartDraftEngine(){"),draftEnd=script.indexOf("\nasync function v7CloudApi",draftStart);
+assert.ok(draftStart>=0&&draftEnd>draftStart);
+const association={id:"44444444-4444-4444-8444-444444444444",revision:8,version:3,title:"Draft",bookId:"book",kind:"drill",fingerprint:"matching",synced:false,committed:false,recoveryId:"recovery",conflict:false};
+let storedAssociation=JSON.stringify(association),resumed=false;
+const resumeContext={v7Draft:{},v7Cloud:{},v7DeviceMode:"edit",localStorage:{getItem:()=>storedAssociation},v7DraftKey:()=>"draft",v7DraftMarkClean:()=>{storedAssociation=null},$:()=>({value:"drill"}),v7DraftSnapshot:()=>({fingerprint:"matching"}),v7DraftStatus:()=>{},v7PersistDraftContext:()=>{},v7ObserveDraft:()=>{resumed=true},console};
+vm.runInNewContext(script.slice(draftStart,draftEnd)+"\nv7StartDraftEngine();",resumeContext,{timeout:1000});
+assert.equal(resumeContext.v7Cloud.revision,8);assert.equal(resumeContext.v7Cloud.committedVersion,3);assert.equal(resumed,true);
+console.log("Matching local draft association recovery passed.");

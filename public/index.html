@@ -33,6 +33,7 @@ Proprietary software. No source-code license is granted.
     .masthead{height:64px;display:flex;align-items:center;gap:8px;padding:6px clamp(10px,2vw,24px);border-bottom:1px solid rgba(112,171,207,.25);background:rgba(4,15,25,.94);backdrop-filter:blur(16px);position:sticky;top:0;z-index:20;overflow:hidden}
     .mark{width:44px;height:44px;flex:0 0 44px;object-fit:contain;filter:drop-shadow(0 5px 12px rgba(0,0,0,.5))}
     .brand{min-width:108px;max-width:420px;line-height:1.04;display:grid;gap:1px;flex:1 1 320px;margin-right:auto;overflow:hidden}.brand strong{display:block;letter-spacing:.055em;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand-version{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#70d7ff;font-size:11px;font-weight:900;letter-spacing:.025em}.brand-subscription{display:flex;align-items:center;gap:3px;min-width:0;color:#8ff0ba;font-size:10px;font-weight:800}.brand-subscription-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.header-secure-lock{display:inline-grid;place-items:center;flex:0 0 auto;width:9px;height:10px;color:var(--gold)}.header-secure-lock svg{display:block;width:9px;height:10px;fill:currentColor}.brand-subscription.warning{color:#ffe48a}.brand-subscription.muted{color:var(--muted)}
+    .cloud-save-status{max-width:125px;font-size:10px;line-height:1.25;font-weight:800;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cloud-save-status[data-tone="saved"]{color:var(--green)}.cloud-save-status[data-tone="pending"]{color:var(--cyan)}.cloud-save-status[data-tone="warning"]{color:var(--gold)}.cloud-save-status[data-tone="error"]{color:var(--red)}@media(max-width:800px){.cloud-save-status{max-width:72px;font-size:9px}}@media(max-width:460px){.cloud-save-status{max-width:48px;font-size:8px}}
     .header-editor-actions,.header-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}.header-meta{font-size:10px;color:var(--muted);text-align:right;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.compact-label{display:none}
     .fullscreen-button{width:38px;height:38px;min-height:38px;flex:0 0 38px;padding:0;display:grid;place-items:center;font-size:19px;line-height:1;border-radius:10px}.fullscreen-button[aria-pressed="true"]{border-color:var(--cyan);background:#155b7b;box-shadow:0 0 0 2px rgba(75,215,255,.14)}
     .btn{min-height:42px;border:1px solid #3c6681;border-radius:11px;padding:9px 14px;color:#fff;background:#173b55;font-weight:800;box-shadow:0 3px 0 rgba(0,0,0,.18);transition:transform .15s ease,background .15s ease}
@@ -90,6 +91,7 @@ Proprietary software. No source-code license is granted.
       <div id="editorActions" class="header-editor-actions hidden" aria-label="Play controls">
         <button id="shellNewButton" class="btn small ghost" type="button" disabled>New</button>
         <button id="shellSaveButton" class="btn small" type="button" disabled><span class="full-label">Save play</span><span class="compact-label">Save</span></button>
+        <span id="shellCloudSaveStatus" class="cloud-save-status" role="status" aria-live="polite" title="Save a named play to enable automatic draft synchronization">New workspace</span>
       </div>
       <div id="headerActions" class="header-actions hidden">
         <span id="headerMeta" class="header-meta"></span>
@@ -248,6 +250,7 @@ Proprietary software. No source-code license is granted.
 
     function setEditorReady(ready) {
       editorReady = Boolean(ready);
+      if(!editorReady){const node=document.getElementById("shellCloudSaveStatus");node.textContent="New workspace";node.dataset.tone="";node.title="Save a named play to enable automatic draft synchronization"}
       elements.shellNewButton.disabled = !editorReady || deviceState?.editing!==true;
       elements.shellSaveButton.disabled = !editorReady || deviceState?.editing!==true;
     }
@@ -821,6 +824,11 @@ Proprietary software. No source-code license is granted.
       if (event.origin !== location.origin || event.source !== elements.appFrame.contentWindow) return;
       const payload = event.data;
       if (!payload || payload.source !== "botd-editor") return;
+      if(payload.type==="save-status"){
+        const node=document.getElementById("shellCloudSaveStatus");
+        if(typeof payload.label==="string"&&payload.label.length<=160){node.textContent=payload.label;node.title=payload.detail||payload.label;node.dataset.tone=["saved","pending","warning","error"].includes(payload.tone)?payload.tone:""}
+        return;
+      }
       if(payload.type==="device-conflict"){checkDevice("status",null,true);return}
       if (payload.type !== "editor-ready") return;
       setEditorReady(true);

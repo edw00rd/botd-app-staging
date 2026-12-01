@@ -379,3 +379,9 @@ Saved plays now include team colors, team number-color overrides, player roster 
 ## Premium device sessions — November 30, 2026
 
 Staging enforces one active authenticated session per computer/tablet/phone category and one account-wide editor. Explicit session and editing transfers, active device list and session termination are available from the Devices menu. The Worker validates the Supabase Auth session ID, and restrictive RLS policies enforce active device and edit leases for cloud reads/writes. Ten-minute inactivity expiration; 30-second foreground heartbeat. Existing play revision protections remain. Same-browser tabs share an Auth session; device category is a browser heuristic. View mode exposes playback/library controls and denies cloud writes. Production unchanged.
+
+## Working drafts, committed history and private version forks — December 1, 2026
+
+- Named plays synchronize working drafts after a short debounce. Manual Save Play commits only changed content. Stable play IDs, revision compare-and-swap, local recovery, account-scoped workspace resume, and shell save status protect in-progress work. Draft synchronization does not create permanent historical versions.
+- Version History lists immutable committed snapshots with pagination, detached previews, restoration as new versions, and independent exact-version forks into a selected private playbook. Save As records the immutable source version when derived from a saved play or preview. The original play is unchanged. Community publication and cross-account forks remain gated future work; no private content is exposed to other accounts.
+- Existing historical records are preserved; no history deletion or production migration. Staging only. Automatic replay of uncertain initial-create requests and a durable offline IndexedDB outbox remain future work.
