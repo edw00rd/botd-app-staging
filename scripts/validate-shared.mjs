@@ -265,3 +265,10 @@ function scan(dir){for(const x of fs.readdirSync(dir,{withFileTypes:true})){
  const t=fs.readFileSync(p,'utf8');for(const pattern of [/sk_(?:live|test)_[A-Za-z0-9]{12,}/g,/whsec_[A-Za-z0-9]{12,}/g,/sb_secret_[A-Za-z0-9]{12,}/g])for(const m of t.matchAll(pattern))assert.ok(m[0].includes('REPLACE'),'Possible secret in '+p);
 }}
 scan(root);console.log('Shared release validation passed: editor integrity, locale behavior, environment configurations, schema references and source scan.');
+
+// Device transfer modal must retain its padded body, separate action footer and responsive styling.
+const deviceDialog=shell.match(/<dialog id="deviceDialog"[\s\S]*?<\/dialog>/)?.[0]||"";
+assert.ok(deviceDialog.includes('aria-describedby="deviceDetail"'));
+assert.match(deviceDialog,/<div class="dialog-body">[\s\S]*?id="deviceTitle"[\s\S]*?id="deviceDetail"[\s\S]*?id="deviceList"/);
+assert.match(deviceDialog,/<div class="dialog-actions">[\s\S]*?id="deviceSignout"[\s\S]*?id="deviceTransfer"/);
+for(const marker of ['#deviceDialog .dialog-body{padding:clamp(20px,5vw,28px)}','#deviceDialog .dialog-actions{padding:16px clamp(20px,5vw,28px) 20px','#deviceDialog [hidden]{display:none!important}','.device-row{display:flex'])assert.ok(shell.includes(marker),"Device dialog styling missing: "+marker);

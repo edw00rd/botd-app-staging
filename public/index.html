@@ -53,6 +53,24 @@ Proprietary software. No source-code license is granted.
     .app-view{position:fixed;inset:64px 0 0;display:flex;flex-direction:column;background:#061423;z-index:10}.app-grace-warning{padding:9px 14px;border-bottom:1px solid #a57e27;background:#3b2e0d;color:#ffebad;font-size:12px;line-height:1.4}.app-frame{border:0;width:100%;flex:1;min-height:0;background:#061423}
     .loading{display:grid;place-items:center;gap:13px;color:#c2d4df}.spinner{width:42px;height:42px;border:4px solid #274e67;border-top-color:var(--cyan);border-radius:50%;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
     dialog{width:min(470px,calc(100% - 26px));border:1px solid #40657c;border-radius:16px;background:#0c263a;color:#fff;padding:0;box-shadow:var(--shadow)}dialog::backdrop{background:rgba(0,8,15,.75)}.dialog-body{padding:24px}.dialog-body h2{margin:0 0 7px}.dialog-actions{display:flex;justify-content:flex-end;gap:8px;padding:14px 24px;border-top:1px solid #315069}
+    /* Device-session dialogs share the account shell's panel and button styles. */
+    #deviceDialog{width:min(480px,calc(100% - 32px));max-width:none;max-height:calc(100% - 32px);margin:auto;border:1px solid #40657c;border-radius:18px;background:#0c263a;box-shadow:var(--shadow);padding:0;overflow:auto}
+    #deviceDialog .dialog-body{padding:clamp(20px,5vw,28px)}
+    .device-heading{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+    .device-heading .device-icon{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;border:1px solid #40657c;border-radius:12px;background:#153750;color:var(--cyan)}
+    #deviceDialog[data-blocked="true"] .device-icon{border-color:#8e742e;background:#3b2e0d;color:var(--gold)}
+    .device-heading h2{font-size:21px;line-height:1.25;margin:0;overflow-wrap:anywhere}
+    #deviceDetail{font-size:14px;line-height:1.6;color:#c7d9e4;margin:0 0 18px}
+    #deviceList{display:grid;gap:8px}
+    #deviceList:empty{display:none}
+    .device-row{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:54px;padding:12px 14px;background:#071b2b;border:1px solid #315069;border-radius:11px}
+    .device-row-label{display:grid;gap:3px;min-width:0}.device-row-label strong{font-size:14px;color:var(--ink);text-transform:capitalize}.device-row-label small{font-size:12px;color:var(--muted)}
+    .device-row .btn{flex-shrink:0}
+    #deviceDialog .dialog-actions{padding:16px clamp(20px,5vw,28px) 20px;gap:10px;flex-wrap:wrap;background:#0a2032}
+    #deviceDialog .dialog-actions .btn{min-height:44px}
+    #deviceDialog [hidden]{display:none!important}
+    #deviceDialog button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+    @media(max-width:420px){#deviceDialog .dialog-actions .btn{flex:1 1 100%}.device-row{flex-wrap:wrap}}
     .footer{padding:15px;text-align:center;color:#7f9bac;font-size:10px}.footer a{color:#9bcde1}
     @media(max-width:1180px){.header-actions{min-width:0}.header-meta{display:block;min-width:0;max-width:clamp(78px,13vw,148px);flex:0 1 148px;font-size:9px}}
     @media(max-width:800px){.panel-grid{grid-template-columns:1fr}.pitch{padding:28px}.pitch h1{font-size:39px}.pitch ul{display:none}.pricing{grid-template-columns:1fr}.plans-head{align-items:start;flex-direction:column}.masthead{height:60px;padding:5px 8px;gap:5px}.mark{width:40px;height:40px;flex-basis:40px}.brand{flex-basis:220px}.brand strong{font-size:11px}.brand-version,.brand-subscription{font-size:9px}.header-editor-actions,.header-actions{gap:4px}.header-meta{max-width:96px;flex-basis:96px}.masthead .btn.small{padding:5px 7px;min-height:34px;font-size:10px}.fullscreen-button{width:36px;height:36px;min-height:36px;flex-basis:36px}.app-view{inset:60px 0 0}.content{padding:18px 12px}.auth-side{padding:25px}.price{font-size:37px}}
@@ -184,7 +202,22 @@ Proprietary software. No source-code license is granted.
     </form>
   </dialog>
 
-  <dialog id="deviceDialog" aria-labelledby="deviceTitle" style="max-width:480px;width:calc(100% - 32px)"><h2 id="deviceTitle">Active devices</h2><p id="deviceDetail"></p><div id="deviceList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button class="btn primary" id="deviceTransfer" type="button" hidden>Transfer Session</button><button class="btn primary" id="deviceEdit" type="button" hidden>Take Over Editing</button><button class="btn" id="deviceClose" type="button">Close</button><button class="btn" id="deviceSignout" type="button" hidden>Sign out</button></div></dialog>
+  <dialog id="deviceDialog" aria-labelledby="deviceTitle" aria-describedby="deviceDetail">
+    <div class="dialog-body">
+      <div class="device-heading">
+        <span class="device-icon" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8m-4-4v4"/></svg></span>
+        <h2 id="deviceTitle">Active devices</h2>
+      </div>
+      <p id="deviceDetail"></p>
+      <div id="deviceList" aria-label="Active sessions"></div>
+    </div>
+    <div class="dialog-actions">
+      <button class="btn ghost" id="deviceClose" type="button">Close</button>
+      <button class="btn ghost" id="deviceSignout" type="button" hidden>Sign out</button>
+      <button class="btn primary" id="deviceTransfer" type="button" hidden>Transfer Session</button>
+      <button class="btn primary" id="deviceEdit" type="button" hidden>Take Over Editing</button>
+    </div>
+  </dialog>
   <script>
     "use strict";
 
@@ -471,6 +504,7 @@ Proprietary software. No source-code license is granted.
     function renderDevices(open=false){
       const d=deviceState;
       if(!d)return;
+      deviceDialog.dataset.blocked=String(!d.active);
       deviceEl("deviceTitle").textContent=!d.active?"Existing "+d.category+" session detected":"Active devices";
       deviceEl("deviceDetail").textContent=!d.active?"This device cannot access the playbook until you explicitly transfer its session. Your local work is preserved.":d.editing?"This device controls editing. Other device categories may view plays.":"View mode — editing is active on another device.";
       deviceEl("deviceTransfer").hidden=d.active;
@@ -479,8 +513,11 @@ Proprietary software. No source-code license is granted.
       deviceEl("deviceSignout").hidden=d.active;
       const list=deviceEl("deviceList");list.replaceChildren();
       for(const item of d.devices||[]){
-        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;margin:8px 0;gap:8px";
-        const label=document.createElement("span");label.textContent=item.category+(item.current?" · this device":"")+(item.editing?" · editing":" · viewing");row.append(label);
+        const row=document.createElement("div");row.className="device-row";
+        const label=document.createElement("div");label.className="device-row-label";
+        const name=document.createElement("strong");name.textContent=item.category;
+        const status=document.createElement("small");status.textContent=(item.current?"This device · ":"")+(item.editing?"Editing":"Viewing");
+        label.append(name,status);row.append(label);
         if(d.active&&!item.current){const button=document.createElement("button");button.className="btn small";button.textContent="End session";button.addEventListener("click",()=>{if(confirm("End the "+item.category+" application session?"))checkDevice("revoke",item.category,true)});row.append(button)}
         list.append(row)
       }
