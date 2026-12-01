@@ -26,6 +26,8 @@ const userB = {
   email_confirmed_at: "2026-09-08T00:00:00.000Z",
   created_at: "2026-09-08T00:00:00.000Z",
 };
+const accessA="x."+Buffer.from(JSON.stringify({session_id:"11111111-1111-4111-8111-111111111112"})).toString("base64url")+".x";
+const accessB="x."+Buffer.from(JSON.stringify({session_id:"22222222-2222-4222-8222-222222222223"})).toString("base64url")+".x";
 const recoveryAccessToken = "recovery-access-token-for-account-a-1234567890";
 // Supabase refresh tokens are opaque and can be shorter than 20 characters.
 const shortRecoveryRefreshToken = "short-token-1";
@@ -114,10 +116,10 @@ globalThis.fetch = async (input, init = {}) => {
 
   if (url.pathname === "/auth/v1/user") {
     const authorization = headers.get("Authorization");
-    const user = authorization === "Bearer access-a"
+    const user = authorization === `Bearer ${accessA}`
       || authorization === `Bearer ${recoveryAccessToken}`
       ? userA
-      : authorization === "Bearer access-b"
+      : authorization === `Bearer ${accessB}`
         ? userB
         : null;
     if ((init.method || "GET").toUpperCase() === "PUT") {
@@ -151,6 +153,7 @@ globalThis.fetch = async (input, init = {}) => {
     });
   }
 
+  if(url.pathname==="/rest/v1/rpc/botd_device_session"){const payload=JSON.parse(init.body);assert.ok([userA.id,userB.id].includes(payload.p_owner));assert.ok(payload.p_session);return Response.json({active:true,editing:true,category:payload.p_category,devices:[]})}
   if (url.pathname === "/rest/v1/entitlements") {
     return new Response(JSON.stringify(entitlementActive ? [{ active: true, expires_at: null }] : []), {
       status: 200,
@@ -298,7 +301,7 @@ try {
       method: "POST",
       headers: {
         Origin: "https://staging.botdhockey.com",
-        Cookie: "__Host-botd_access=access-a",
+        Cookie: `__Host-botd_access=${accessA}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ password: "new-password-123" }),
@@ -330,7 +333,7 @@ try {
 
   const accountAResponse = await worker.fetch(
     new Request(`https://staging.botdhockey.com/protected/app.html?account=${userA.id}`, {
-      headers: { Cookie: "__Host-botd_access=access-a" },
+      headers: { Cookie: `__Host-botd_access=${accessA}` },
     }),
     env,
     {},
@@ -346,7 +349,7 @@ try {
 
   const accountBResponse = await worker.fetch(
     new Request(`https://staging.botdhockey.com/protected/app.html?account=${userB.id}`, {
-      headers: { Cookie: "__Host-botd_access=access-b" },
+      headers: { Cookie: `__Host-botd_access=${accessB}` },
     }),
     env,
     {},
@@ -362,7 +365,7 @@ try {
 
   const mismatchResponse = await worker.fetch(
     new Request(`https://staging.botdhockey.com/protected/app.html?account=${userB.id}`, {
-      headers: { Cookie: "__Host-botd_access=access-a" },
+      headers: { Cookie: `__Host-botd_access=${accessA}` },
     }),
     env,
     {},
@@ -383,7 +386,7 @@ try {
       method: "POST",
       headers: {
         Origin: "https://staging.botdhockey.com",
-        Cookie: "__Host-botd_access=access-a",
+        Cookie: `__Host-botd_access=${accessA}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ plan: "monthly" }),
@@ -419,7 +422,7 @@ try {
       method: "POST",
       headers: {
         Origin: "https://staging.botdhockey.com",
-        Cookie: "__Host-botd_access=access-a",
+        Cookie: `__Host-botd_access=${accessA}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ plan: "monthly" }),

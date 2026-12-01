@@ -76,7 +76,7 @@ Proprietary software. No source-code license is granted.
       <div id="headerActions" class="header-actions hidden">
         <span id="headerMeta" class="header-meta"></span>
         <button id="billingButton" class="btn small ghost hidden" type="button"><span class="full-label">Manage billing</span><span class="compact-label">Billing</span></button>
-        <button id="signoutButton" class="btn small" type="button">Sign out</button>
+        <button id="devicesButton" class="btn small hidden" type="button">Devices</button><button id="signoutButton" class="btn small" type="button">Sign out</button>
       </div>
       <button id="fullscreenButton" class="btn fullscreen-button hidden" type="button" title="Full screen" aria-label="Full screen" aria-pressed="false">⛶</button>
     </header>
@@ -184,6 +184,7 @@ Proprietary software. No source-code license is granted.
     </form>
   </dialog>
 
+  <dialog id="deviceDialog" aria-labelledby="deviceTitle" style="max-width:480px;width:calc(100% - 32px)"><h2 id="deviceTitle">Active devices</h2><p id="deviceDetail"></p><div id="deviceList"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button class="btn primary" id="deviceTransfer" type="button" hidden>Transfer Session</button><button class="btn primary" id="deviceEdit" type="button" hidden>Take Over Editing</button><button class="btn" id="deviceClose" type="button">Close</button><button class="btn" id="deviceSignout" type="button" hidden>Sign out</button></div></dialog>
   <script>
     "use strict";
 
@@ -207,11 +208,15 @@ Proprietary software. No source-code license is granted.
     let loadedAppAccountId = null;
     let editorReady = false;
     let fullscreenFallback = false;
+    let deviceState=null,deviceBusy=false,deviceRequest=0,devicePoll=0;
+    const deviceDialog=document.getElementById("deviceDialog");
+    const deviceEl=id=>document.getElementById(id);
+    const deviceClass=()=>/iPad/i.test(navigator.userAgent)||/Mac/i.test(navigator.platform)&&navigator.maxTouchPoints>1?"tablet":null;
 
     function setEditorReady(ready) {
       editorReady = Boolean(ready);
-      elements.shellNewButton.disabled = !editorReady;
-      elements.shellSaveButton.disabled = !editorReady;
+      elements.shellNewButton.disabled = !editorReady || deviceState?.editing!==true;
+      elements.shellSaveButton.disabled = !editorReady || deviceState?.editing!==true;
     }
 
     function setHeaderSubscription(text = "", tone = "normal", secure = false) {
@@ -463,8 +468,60 @@ Proprietary software. No source-code license is granted.
       elements.appGraceWarning.classList.toggle("hidden", !text);
     }
 
+    function renderDevices(open=false){
+      const d=deviceState;
+      if(!d)return;
+      deviceEl("deviceTitle").textContent=!d.active?"Existing "+d.category+" session detected":"Active devices";
+      deviceEl("deviceDetail").textContent=!d.active?"This device cannot access the playbook until you explicitly transfer its session. Your local work is preserved.":d.editing?"This device controls editing. Other device categories may view plays.":"View mode — editing is active on another device.";
+      deviceEl("deviceTransfer").hidden=d.active;
+      deviceEl("deviceEdit").hidden=!d.active||d.editing;
+      deviceEl("deviceClose").hidden=!d.active;
+      deviceEl("deviceSignout").hidden=d.active;
+      const list=deviceEl("deviceList");list.replaceChildren();
+      for(const item of d.devices||[]){
+        const row=document.createElement("div");row.style.cssText="display:flex;justify-content:space-between;align-items:center;margin:8px 0;gap:8px";
+        const label=document.createElement("span");label.textContent=item.category+(item.current?" · this device":"")+(item.editing?" · editing":" · viewing");row.append(label);
+        if(d.active&&!item.current){const button=document.createElement("button");button.className="btn small";button.textContent="End session";button.addEventListener("click",()=>{if(confirm("End the "+item.category+" application session?"))checkDevice("revoke",item.category,true)});row.append(button)}
+        list.append(row)
+      }
+      if((open||!d.active)&&!deviceDialog.open)deviceDialog.showModal();
+      if(d.active&&deviceDialog.open&&!open)deviceDialog.close()
+    }
+    async function checkDevice(action="status",target=null,open=false){
+      const userId=account?.user?.id;
+      if(!userId||!account?.entitlement?.active||account.recovery||deviceBusy)return;
+      const request=++deviceRequest;deviceBusy=true;
+      try{
+        const d=await api("/api/devices",{method:"POST",body:{action,target,account:userId,deviceClass:deviceClass()}});
+        if(request!==deviceRequest||account?.user?.id!==userId)return;
+        deviceState=d;
+        elements.appFrame.style.visibility=d.active?"visible":"hidden";
+        if(d.active&&loadedAppAccountId!==userId){
+          setEditorReady(false);elements.appFrame.src="/protected/app.html?account="+encodeURIComponent(userId);loadedAppAccountId=userId
+        }
+        setEditorReady(editorReady);
+        postEditorCommand("device-mode",{mode:!d.active?"blocked":d.editing?"edit":"view"});
+        renderDevices(open);
+        deviceEl("devicesButton").textContent=d.active?(d.editing?"Devices · Editing":"Devices · View mode"):"Devices · Blocked";
+      }catch(error){
+        if(request!==deviceRequest)return;
+        deviceState={active:false,editing:false,category:"device",devices:[]};setEditorReady(editorReady);postEditorCommand("device-mode",{mode:"blocked"});elements.appFrame.style.visibility="hidden";renderDevices(true);deviceEl("deviceDetail").textContent=error.message+" Retry using the device menu or sign in again."
+      }finally{deviceBusy=false}
+    }
+    deviceEl("devicesButton").addEventListener("click",()=>checkDevice("status",null,true));
+    deviceEl("deviceTransfer").addEventListener("click",()=>{if(confirm("Transfer the session? The other device will lose application access."))checkDevice("transfer")});
+    deviceEl("deviceEdit").addEventListener("click",()=>{if(confirm("Take over editing? The other device will switch to view mode."))checkDevice("edit")});
+    deviceEl("deviceClose").addEventListener("click",()=>deviceDialog.close());
+    deviceEl("deviceSignout").addEventListener("click",()=>elements.signoutButton.click());
+    deviceDialog.addEventListener("cancel",event=>{if(deviceState?.active===false)event.preventDefault()});
+    setInterval(()=>checkDevice(),30000);
+    window.addEventListener("focus",()=>checkDevice());
+    window.addEventListener("online",()=>checkDevice());
+
     function renderAccount(data) {
+      if(account?.user?.id!==data?.user?.id){deviceRequest++;deviceState=null;unloadProtectedApp()}
       account = data;
+      deviceEl("devicesButton").classList.toggle("hidden",!data?.entitlement?.active||data?.recovery===true);
       setAppGraceWarning();
       setHeaderSubscription();
       const authenticated = Boolean(data?.authenticated);
@@ -536,11 +593,7 @@ Proprietary software. No source-code license is granted.
           setHeaderSubscription(`${planName(subscription?.plan)} active${renewal}`, "normal", true);
         }
 
-        if (loadedAppAccountId !== data.user.id) {
-          setEditorReady(false);
-          elements.appFrame.src = `/protected/app.html?account=${encodeURIComponent(data.user.id)}`;
-          loadedAppAccountId = data.user.id;
-        }
+        checkDevice();
         return;
       }
 
@@ -730,8 +783,11 @@ Proprietary software. No source-code license is granted.
     window.addEventListener("message", event => {
       if (event.origin !== location.origin || event.source !== elements.appFrame.contentWindow) return;
       const payload = event.data;
-      if (!payload || payload.source !== "botd-editor" || payload.type !== "editor-ready") return;
+      if (!payload || payload.source !== "botd-editor") return;
+      if(payload.type==="device-conflict"){checkDevice("status",null,true);return}
+      if(payload.type!=="editor-ready")return;
       setEditorReady(true);
+      postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked"});
       syncFullscreenState();
     });
 

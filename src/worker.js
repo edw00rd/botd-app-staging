@@ -147,9 +147,10 @@ async function routeApiRequest(request, env, ctx, path) {
     assertSameOrigin(request);
   }
 
+  if (path === "/api/devices" && request.method === "POST") return handleDeviceSession(request,env);
   if (path.startsWith("/api/cloud/")) {
     return handleCloudPlaybooks(request, env, path, {
-      requireSession, userHasCoachProAccess, assertSupabaseDataConfig,
+      requireSession: async (req,e)=>{const session=await requireSession(req,e);if(!isLive(e)){if(!sameUserId(req.headers.get("X-BOTD-Account"),session.user.id))throw new AppError(409,"account_context_mismatch","Reload the application to use the current account.");await requireDeviceAccess(req,e,session,req.method!=="GET");}return session}, userHasCoachProAccess, assertSupabaseDataConfig,
       jsonResponseWithCookies, AppError,
     });
   }
@@ -187,6 +188,39 @@ async function routeApiRequest(request, env, ctx, path) {
         404,
       );
   }
+}
+
+// Device category is a browser signal; the server binds the lease to the verified Auth session ID.
+function authSessionId(session){
+  try{const part=session.accessToken.split(".")[1];const raw=atob(part.replace(/-/g,"+").replace(/_/g,"/"));const id=JSON.parse(raw).session_id;if(isUuid(id))return id}catch{}
+  throw new AppError(401,"invalid_device_session","Sign in again to establish a device session.");
+}
+function deviceCategory(request,hint){
+  const ua=request.headers.get("User-Agent")||"";
+  if(/iPad|Tablet|PlayBook|Silk/i.test(ua)||/Android/i.test(ua)&&!/Mobile/i.test(ua)||/Macintosh/i.test(ua)&&hint==="tablet")return "tablet";
+  if(/iPhone|iPod|Windows Phone|Android.*Mobile|Mobile.*Android/i.test(ua)||request.headers.get("Sec-CH-UA-Mobile")==="?1")return "phone";
+  return "computer";
+}
+async function deviceOperation(request,env,session,action="status",hint=null,target=null){
+  const result=await dbRpc(env,"botd_device_session",{p_owner:session.user.id,p_session:authSessionId(session),p_category:deviceCategory(request,hint),p_action:action,p_target:target});
+  if(!result||typeof result.active!=="boolean"||typeof result.editing!=="boolean")throw new AppError(503,"device_service_unavailable","Device session service unavailable. Your work is retained.");
+  return result
+}
+async function requireDeviceAccess(request,env,session,edit=false){
+  const status=await deviceOperation(request,env,session);
+  if(!status.active)throw new AppError(409,"device_session_blocked","This device session is no longer active. Transfer the session to continue.");
+  if(edit&&!status.editing)throw new AppError(409,"editing_session_required","Editing is active on another device. Transfer editing control to save.");
+  return status
+}
+async function handleDeviceSession(request,env){
+  const session=await requireSession(request,env);
+  if(session.recovery||!await userHasCoachProAccess(session.user.id,env,session.accessToken))throw new AppError(403,"coach_subscription_required","An active Premium account is required.");
+  const body=await readJson(request);
+  const action=body.action||"status";
+  if(!["status","transfer","edit","revoke"].includes(action))throw new AppError(400,"invalid_device_action","Invalid device action.");
+  if(!sameUserId(body.account,session.user.id))throw new AppError(409,"account_context_mismatch","Reload the application to use the current account.");
+  const result=isLive(env)?{active:true,editing:true,category:deviceCategory(request,body.deviceClass),devices:[]}:await deviceOperation(request,env,session,action,body.deviceClass,body.target||null);
+  return jsonResponseWithCookies({ok:true,...result},200,session.cookieHeaders)
 }
 
 async function handleHealth(env) {
@@ -313,6 +347,7 @@ async function handleSignout(request, env) {
   const session = await resolveSession(request, env);
 
   if (session?.accessToken) {
+    if(!isLive(env))try{await deviceOperation(request,env,session,"release")}catch(error){console.warn("Device lease release failed",error.code||"unknown")}
     try {
       await supabaseAuthRequest(env, "/auth/v1/logout?scope=local", {
         method: "POST",
@@ -773,9 +808,11 @@ async function serveProtectedApplication(request, env) {
     return redirectResponse(`${getAppUrl(env)}/?access=required`, session.cookieHeaders);
   }
 
+  const device=isLive(env)?{editing:true}:await requireDeviceAccess(request,env,session);
+  const mode=device.editing?"edit":"view";
   const body = request.method === "HEAD"
     ? null
-    : environmentLabel(renderAccountScopedApplication(APP_HTML, session.user.id), env);
+    : environmentLabel(renderAccountScopedApplication(APP_HTML, session.user.id).replace('const BOTD_DEVICE_MODE="unverified";','const BOTD_DEVICE_MODE="'+mode+'";'), env);
   const headers = new Headers({
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "private, no-store, max-age=0",

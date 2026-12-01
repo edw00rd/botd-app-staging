@@ -1241,6 +1241,8 @@ body.v682-glow-range-dragging .v63-glow-editor input[type="range"][data-v61-glow
 const APP_VERSION="6.8.2"; // Saved-play and stable-production compatibility.
 const V7_UI_VERSION="7.1.30"; // Bump for each accepted staging update.
 const BOTD_ACCOUNT_ID="__BOTD_ACCOUNT_ID__";
+const BOTD_DEVICE_MODE="unverified";
+let v7DeviceMode=BOTD_DEVICE_MODE;
 if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(BOTD_ACCOUNT_ID))throw new Error("A valid B.O.T.D. account context is required.");
 const ACCOUNT_STORAGE_NAMESPACE=`botdHockeyCoachingAid.user.${BOTD_ACCOUNT_ID.toLowerCase()}`;
 const SESSION_KEY=`${ACCOUNT_STORAGE_NAMESPACE}.session.v6_8`;
@@ -2290,7 +2292,7 @@ function v7CloudResetActive(){
 async function v7CloudApi(method,path,payload){
   const response=await fetch("/api/cloud"+path,{
     method,credentials:"same-origin",
-    headers:payload===undefined?{}:{"Content-Type":"application/json"},
+    headers:{"X-BOTD-Account":BOTD_ACCOUNT_ID,...(payload===undefined?{}:{"Content-Type":"application/json"})},
     ...(payload===undefined?{}:{body:JSON.stringify(payload)})
   });
   let data=null;
@@ -2299,6 +2301,7 @@ async function v7CloudApi(method,path,payload){
     const error=new Error(data?.message||"Cloud library request failed.");
     error.status=response.status;
     error.code=data?.error||"cloud_error";
+    if(["device_session_blocked","editing_session_required","account_context_mismatch"].includes(error.code)){v7SetDeviceMode(error.code==="editing_session_required"?"view":"blocked");if(window.parent!==window)window.parent.postMessage({source:"botd-editor",type:"device-conflict"},location.origin)}
     throw error;
   }
   return data;
@@ -2469,7 +2472,7 @@ function v7TeamBaseline(){try{return localStorage.getItem(ACCOUNT_STORAGE_NAMESP
 function v7RememberTeamBaseline(value){try{localStorage.setItem(ACCOUNT_STORAGE_NAMESPACE+".teamProfileBaseline",value)}catch{}}
 function v7ScheduleTeamSync(){
   const sync=v7TeamProfile;
-  if(!sync.ready||sync.busy||sync.blocked||sync.revision===null)return;
+  if(v7DeviceMode!=="edit"||!sync.ready||sync.busy||sync.blocked||sync.revision===null)return;
   let current;try{current=JSON.stringify(v7TeamProfilePayload())}catch(error){v7TeamProfileStatus("Profile validation failed: "+error.message);return}
   if(current===sync.lastSaved){clearTimeout(sync.timer);sync.timer=0;return}
   clearTimeout(sync.timer);
@@ -2526,6 +2529,7 @@ async function v7LoadTeamProfile(manual=false){
   finally{sync.busy=false;v7ScheduleTeamSync()}
 }
 async function v7SaveTeamProfile(){
+  if(v7DeviceMode!=="edit")return;
   const sync=v7TeamProfile;if(sync.busy)return;
   if(sync.blocked){v7TeamProfileStatus("Profile conflict: reload the account profile before syncing.");return}
   if(!sync.ready||sync.revision===null){await v7LoadTeamProfile(false);return}
@@ -9237,6 +9241,8 @@ function v682ApplyShellFocusMode(active){
   requestAnimationFrame(()=>{fitRink();if(!document.body.classList.contains("timeline-hidden"))renderTimeline()})
 }
 function v682RunShellCommand(command,detail={}){
+  if(command==="device-mode"){v7SetDeviceMode(detail.mode);return true}
+  if(v7DeviceMode!=="edit"&&(command==="new-board"||command==="save-play"))return false;
   if(command==="new-board"){newBoard();return true}
   if(command==="save-play"){saveCurrentPlay();return true}
   if(command==="set-focus-mode"){v682ApplyShellFocusMode(detail.active);return true}
@@ -12254,8 +12260,33 @@ function v729InstallTrim(){
 }
 v729InstallTrim();
 
+// Viewer mode is a UI convenience; Supabase RLS is the authoritative write gate.
+function v7SetDeviceMode(mode){
+  if(!["edit","view","blocked"].includes(mode))return;
+  const previous=v7DeviceMode;v7DeviceMode=mode;
+  if(previous==="edit"&&mode!=="edit"){
+    try{const recovery=snapshotPlay("Editing session recovery");if(v7SaveRecovery(recovery)){if(!userPlays.some(p=>p.id===recovery.id))userPlays.push(recovery)}saveSession()}catch(error){console.warn("Session recovery",error)}
+    try{stopPlayback()}catch{}
+  }
+  document.body.dataset.botdDeviceMode=mode;
+  const banner=document.getElementById("v7DeviceNotice");if(banner){banner.hidden=mode==="edit";banner.textContent=mode==="blocked"?"Session ended — transfer your session to continue.":"View mode · editing is active on another device."}
+  if(mode==="edit"&&previous!=="edit"){v7LoadTeamProfile(false);v7ScheduleTeamSync()}
+}
+function v7ViewerAllowed(target){
+  return !!target?.closest?.('.transport,#playSpeed,#toolbarRoutes,#toolbarRouteMode,.route-toggle,#timelineVariationSelect,#timelineTakeSelect,#timelineToggleBtn,#viewBadge,#halfEndPill,#leftDrawerHandle,#benchDrawerToggle,#fullscreenBottomBtn,#focusBtn,.tab-btn,#v7CloudBookSelect,#v7CloudRefresh,[data-cloud-play-id],[data-load-builtin],[data-load-user],#showRoutes,#routeMode');
+}
+function v7DeviceInputGuard(event){
+  if(v7DeviceMode==="edit")return;
+  if(v7DeviceMode==="view"&&v7ViewerAllowed(event.target)){
+    if(event.type!=="keydown"||["Tab","Enter"," ","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Escape"].includes(event.key))return
+  }
+  if(event.type==="keydown"&&event.key==="Tab")return;
+  event.preventDefault();event.stopImmediatePropagation()
+}
+for(const kind of ["pointerdown","pointermove","pointerup","click","dblclick","input","change","keydown","keyup","dragstart","drop"])window.addEventListener(kind,v7DeviceInputGuard,{capture:true});
+
 // Account profile startup and reconnection: initialize once, then sync only changes.
-if(window.__BOTD_READY){v7LoadTeamProfile(false);window.addEventListener("online",()=>v7LoadTeamProfile(false));window.addEventListener("focus",()=>{if(!v7TeamProfile.blocked)v7LoadTeamProfile(false)})}
+if(window.__BOTD_READY){const notice=document.createElement("div");notice.id="v7DeviceNotice";notice.style.cssText="position:fixed;top:0;left:0;right:0;z-index:10001;background:#ffd75d;color:#111;text-align:center;padding:5px;font-weight:700;pointer-events:none";document.body.append(notice);v7SetDeviceMode(v7DeviceMode==="unverified"?"blocked":v7DeviceMode);v7LoadTeamProfile(false);window.addEventListener("online",()=>v7LoadTeamProfile(false));window.addEventListener("focus",()=>{if(!v7TeamProfile.blocked)v7LoadTeamProfile(false)});if(window.parent===window){const heartbeat=async()=>{try{const response=await fetch("/api/devices",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status",account:BOTD_ACCOUNT_ID})});const d=await response.json();v7SetDeviceMode(d.active?(d.editing?"edit":"view"):"blocked")}catch{v7SetDeviceMode("blocked")}};setInterval(heartbeat,30000)}}
 
 </script>
 </body>

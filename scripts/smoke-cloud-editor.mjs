@@ -107,7 +107,7 @@ assert.ok(profileStart>=0&&profileEnd>profileStart);
 async function profileHarness(initial,remote,baseline=null){
  const local=new Map();if(baseline!==null)local.set("acct.teamProfileBaseline",JSON.stringify(baseline));
  let pending=null,applied=[],requests=[],data=clone(initial);
- const context={ACCOUNT_STORAGE_NAMESPACE:"acct",localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>local.set(k,v)},clearTimeout:()=>{pending=null},setTimeout:fn=>{pending=fn;return 1},$ :()=>null,v7PortableRoster:clone,confirm:()=>true,state:{teams:data.teams,rosters:data.rosters},v7CloudApi:async(method,path,body)=>{requests.push({method,path,body});return method==="GET"?{profile:remote}:{revision:body.expectedRevision+1}}};
+ const context={v7DeviceMode:"edit",ACCOUNT_STORAGE_NAMESPACE:"acct",localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>local.set(k,v)},clearTimeout:()=>{pending=null},setTimeout:fn=>{pending=fn;return 1},$ :()=>null,v7PortableRoster:clone,confirm:()=>true,state:{teams:data.teams,rosters:data.rosters},v7CloudApi:async(method,path,body)=>{requests.push({method,path,body});return method==="GET"?{profile:remote}:{revision:body.expectedRevision+1}}};
  const env={...context,applied};vm.runInNewContext(script.slice(profileStart,profileEnd)+"\nthis.sync=v7TeamProfile;this.v7ApplyTeamProfile=function(p){state.teams=p.teams;state.rosters=p.rosters;applied.push(p)}",env,{timeout:1000});
  await env.v7LoadTeamProfile(false);
  if(pending)await env.v7SaveTeamProfile();

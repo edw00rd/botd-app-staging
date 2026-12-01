@@ -277,3 +277,7 @@ Cloudflare dashboard credentials remain environment-specific. No database migrat
 Run `npm run check`, `npm run build:staging`, and `npm run build:production` from a clean Git checkout. Negative-test request failures are expected when followed by successful suite messages.
 
 Follow `RELEASE_PROCEDURE.md`. Production approval is tied to the exact accepted staging commit. The production gate verifies that the executing production commit has the exact source tree of that approved staging commit, allowing the two repositories to retain their own Git histories without permitting source drift.
+
+## Premium device sessions — November 30, 2026
+
+Staging enforces one active authenticated session per computer/tablet/phone category and one account-wide editor. Explicit session and editing transfers, active device list and session termination are available from the Devices menu. The Worker validates the Supabase Auth session ID, and restrictive RLS policies enforce active device and edit leases for cloud reads/writes. Ten-minute inactivity expiration; 30-second foreground heartbeat. Existing play revision protections remain. Same-browser tabs share an Auth session; device category is a browser heuristic. View mode exposes playback/library controls and denies cloud writes. Production unchanged.
