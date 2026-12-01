@@ -785,7 +785,7 @@ Proprietary software. No source-code license is granted.
       const payload = event.data;
       if (!payload || payload.source !== "botd-editor") return;
       if(payload.type==="device-conflict"){checkDevice("status",null,true);return}
-      if(payload.type!=="editor-ready")return;
+      if (payload.type !== "editor-ready") return;
       setEditorReady(true);
       postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked"});
       syncFullscreenState();
