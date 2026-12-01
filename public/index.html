@@ -527,7 +527,7 @@ Proprietary software. No source-code license is granted.
       if((open||!d.active)&&!deviceDialog.open)deviceDialog.showModal();
       if(d.active&&deviceDialog.open&&!open)deviceDialog.close()
     }
-    async function checkDevice(action="status",target=null,open=false){
+    async function checkDevice(action="status",target=null,open=false,allowOffline=true){
       const userId=account?.user?.id;
       if(!userId||!account?.entitlement?.active||account.recovery||deviceBusy)return;
       const request=++deviceRequest;deviceBusy=true;
@@ -542,9 +542,18 @@ Proprietary software. No source-code license is granted.
         setEditorReady(editorReady);
         postEditorCommand("device-mode",{mode:!d.active?"blocked":d.editing?"edit":"view"});
         renderDevices(open);
+        deviceEl("devicesButton").title="";
         deviceEl("devicesButton").textContent=d.active?(d.editing?"Devices · Editing":"Devices · View mode"):"Devices · Blocked";
       }catch(error){
-        if(request!==deviceRequest)return;
+        if(request!==deviceRequest||account?.user?.id!==userId)return;
+        // A transport failure is not a server revocation. Only an already verified,
+        // loaded account may continue locally; all cloud writes still require server authorization.
+        if(allowOffline&&action==="status"&&error instanceof TypeError&&error.status===undefined&&deviceState?.active===true&&loadedAppAccountId===userId&&editorReady){
+          deviceEl("devicesButton").textContent="Devices · Offline";
+          deviceEl("devicesButton").title="Connection unavailable. Current workspace stays local until the session is rechecked.";
+          if(open){renderDevices(true);deviceEl("deviceDetail").textContent="Connection unavailable. Local work is preserved; device changes require a connection."}
+          return;
+        }
         deviceState={active:false,editing:false,category:"device",devices:[]};setEditorReady(editorReady);postEditorCommand("device-mode",{mode:"blocked"});elements.appFrame.style.visibility="hidden";renderDevices(true);deviceEl("deviceDetail").textContent=error.message+" Retry using the device menu or sign in again."
       }finally{deviceBusy=false}
     }
@@ -829,7 +838,7 @@ Proprietary software. No source-code license is granted.
         if(typeof payload.label==="string"&&payload.label.length<=160){node.textContent=payload.label;node.title=payload.detail||payload.label;node.dataset.tone=["saved","pending","warning","error"].includes(payload.tone)?payload.tone:""}
         return;
       }
-      if(payload.type==="device-conflict"){checkDevice("status",null,true);return}
+      if(payload.type==="device-conflict"){checkDevice("status",null,true,false);return}
       if (payload.type !== "editor-ready") return;
       setEditorReady(true);
       postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked"});

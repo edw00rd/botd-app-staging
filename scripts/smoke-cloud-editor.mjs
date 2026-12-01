@@ -132,3 +132,27 @@ const resumeContext={v7Draft:{},v7Cloud:{},v7DeviceMode:"edit",localStorage:{get
 vm.runInNewContext(script.slice(draftStart,draftEnd)+"\nv7StartDraftEngine();",resumeContext,{timeout:1000});
 assert.equal(resumeContext.v7Cloud.revision,8);assert.equal(resumeContext.v7Cloud.committedVersion,3);assert.equal(resumed,true);
 console.log("Matching local draft association recovery passed.");
+
+ 
+// The shell must keep a verified workspace visible through transient transport loss,
+// but never reinterpret a server denial or a first-time connection failure as authorization.
+const shellSource=fs.readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
+const checkStart=shellSource.indexOf('async function checkDevice(');
+const checkEnd=shellSource.indexOf('    deviceEl("devicesButton").addEventListener',checkStart);
+assert.ok(checkStart>=0&&checkEnd>checkStart);
+async function checkDeviceHarness({active=true,loaded=true,ready=true,error=null,response=null,action="status",open=false,allowOffline=true}={}){
+  const button={},detail={},frame={style:{visibility:"visible"}},commands=[];
+  const context={account:{user:{id:"owner"},entitlement:{active:true}},deviceState:active?{active:true,editing:true}:null,loadedAppAccountId:loaded?"owner":null,editorReady:ready,deviceBusy:false,deviceRequest:0,elements:{appFrame:frame},deviceClass:()=>"desktop",api:async()=>{if(error)throw error;return response},setEditorReady:()=>{},postEditorCommand:(type,body)=>commands.push({type,body}),renderDevices:()=>{},deviceEl:id=>id==="devicesButton"?button:detail,TypeError};
+  await vm.runInNewContext(shellSource.slice(checkStart,checkEnd)+"\ncheckDevice("+JSON.stringify(action)+",null,"+open+","+allowOffline+");",context,{timeout:1000});
+  return {context,button,frame,commands};
+}
+const transport=()=>new TypeError("Failed to fetch");
+const lost=await checkDeviceHarness({error:transport()});
+assert.equal(lost.context.deviceState.active,true);assert.equal(lost.frame.style.visibility,"visible");assert.equal(lost.commands.length,0);assert.equal(lost.button.textContent,"Devices · Offline");
+for(const options of [{active:false},{loaded:false},{ready:false},{action:"edit"},{allowOffline:false}]){
+ const denied=await checkDeviceHarness({...options,error:transport()});assert.equal(denied.context.deviceState.active,false);assert.equal(denied.frame.style.visibility,"hidden");assert.equal(denied.commands[0].body.mode,"blocked");
+}
+const forbidden=await checkDeviceHarness({error:Object.assign(new Error("revoked"),{status:403})});assert.equal(forbidden.frame.style.visibility,"hidden");
+const revoked=await checkDeviceHarness({response:{active:false,editing:false}});assert.equal(revoked.commands[0].body.mode,"blocked");
+const restored=await checkDeviceHarness({response:{active:true,editing:false}});assert.equal(restored.commands[0].body.mode,"view");assert.equal(restored.button.title,"");
+console.log("Offline shell transport-loss, fail-closed authorization and reconnect tests passed.");
