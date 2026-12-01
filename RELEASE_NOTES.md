@@ -369,3 +369,9 @@ Saved plays now include team colors, team number-color overrides, player roster 
 - Account-level active two-side team profile stored in Staging Supabase; save/load in Teams & Rink, startup pull, revision conflict protection, local backup before replacing existing settings. No automatic upload on login.
 - Saved play JSON uses neutral actor slots with team side, role, position and line. Loading resolves them to the receiving roster; insufficient roster capacity produces neutral temporary actors that are excluded from profile saves. Previously embedded personal roster/color fields are ignored and stripped on subsequent saves/copies. No destructive rewrite of existing cloud records.
 - Multiple named team profiles, automatic profile push, and community publishing remain future work. Staging only.
+
+## Premium account roster synchronization and play compatibility — November 30, 2026
+
+- First successful account profile lookup initializes the existing default or locally customized roster if no server profile exists. Subsequent edits synchronize automatically after a debounce; login/reconnect/focus retrieve the account profile. Pending edits are retained on conflict. Sync and reload remain available as recovery controls.
+- Plays require enough distinct roster members for each team and role across all variations. Exact line/position matches are preferred; other eligible players can fill a role. Incompatible plays do not open or mutate the roster. No temporary players are created. Account-profile changes that make the current board incompatible protect a local recovery snapshot before clearing the board.
+- Staging only. No schema migration. Real two-device and cross-account browser acceptance remains necessary.

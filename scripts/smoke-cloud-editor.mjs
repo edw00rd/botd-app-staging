@@ -96,5 +96,27 @@ const receiver={teams:[{id:"A",name:"Receiving team",numberOverride:"#000000"}],
 const bound=clone(c.v7BindPlay(neutral,receiver));assert.equal(bound.timeline.movements[0].playerId,"A_player_receiver");assert.equal(bound.timeline.puckTakes[0].events[0].targetId,"A_9");assert.equal(bound.additionalPucks[0].holder,"A_9");assert.ok(bound.variations[0].onIce.A_player_receiver);
 assert.equal(receiver.rosters.A[0].numberOverride,"#000000");assert.equal(receiver.rosters.A[0].name,"Own player");
 const legacy=clone(c.v7BindPlay(play,receiver));assert.equal(legacy.timeline.movements[0].playerId,"A_player_receiver");
-const empty={rosters:{A:[],B:[]}};const fallback=clone(c.v7BindPlay(neutral,empty));assert.equal(empty.rosters.A.length,2);assert.ok(empty.rosters.A.every(p=>p.botdTemporaryActor));assert.ok(fallback.onIce[empty.rosters.A[0].id]);
+const empty={rosters:{A:[],B:[]}};assert.throws(()=>c.v7BindPlay(neutral,empty),/needs 2 skaters, has 0/);assert.equal(empty.rosters.A.length,0);
+const short={rosters:{A:[receiver.rosters.A[0]],B:[]}};assert.throws(()=>c.v7BindPlay(neutral,short),/needs 2 skaters, has 1/);assert.equal(short.rosters.A.length,1);
+const five={actorSlots:Array.from({length:5},(_,i)=>({id:"A_actor_"+(i+1),teamId:"A",role:"skater",position:"C",line:1})),onIce:Object.fromEntries(Array.from({length:5},(_,i)=>["A_actor_"+(i+1),{x:i,y:0}]))};const three={rosters:{A:Array.from({length:3},(_,i)=>({id:"A_"+(i+1),teamId:"A",role:"skater",position:"C",line:1})),B:[]}};assert.throws(()=>c.v7BindPlay(five,three),/needs 5 skaters, has 3/);assert.equal(three.rosters.A.length,3);
 console.log("Team-neutral play serialization and recipient role mapping passed.");
+
+// Exercise real account-sync functions with a controlled timer and mock API.
+const profileStart=script.indexOf("const v7TeamProfile={revision:null,busy:false,ready:false"),profileEnd=script.indexOf("\nfunction v7CloudInstall(){",profileStart);
+assert.ok(profileStart>=0&&profileEnd>profileStart);
+async function profileHarness(initial,remote,baseline=null){
+ const local=new Map();if(baseline!==null)local.set("acct.teamProfileBaseline",JSON.stringify(baseline));
+ let pending=null,applied=[],requests=[],data=clone(initial);
+ const context={ACCOUNT_STORAGE_NAMESPACE:"acct",localStorage:{getItem:k=>local.get(k)||null,setItem:(k,v)=>local.set(k,v)},clearTimeout:()=>{pending=null},setTimeout:fn=>{pending=fn;return 1},$ :()=>null,v7PortableRoster:clone,confirm:()=>true,state:{teams:data.teams,rosters:data.rosters},v7CloudApi:async(method,path,body)=>{requests.push({method,path,body});return method==="GET"?{profile:remote}:{revision:body.expectedRevision+1}}};
+ const env={...context,applied};vm.runInNewContext(script.slice(profileStart,profileEnd)+"\nthis.sync=v7TeamProfile;this.v7ApplyTeamProfile=function(p){state.teams=p.teams;state.rosters=p.rosters;applied.push(p)}",env,{timeout:1000});
+ await env.v7LoadTeamProfile(false);
+ if(pending)await env.v7SaveTeamProfile();
+ return {env,requests,applied,local};
+}
+const profileA={teams:[{id:"A",name:"DAWGS"},{id:"B",name:"FLAMINGOS"}],rosters:{A:[],B:[]}};
+const profileB={...clone(profileA),teams:[{id:"A",name:"Custom"},{id:"B",name:"FLAMINGOS"}]};
+const initialProfile=await profileHarness(profileA,null);assert.equal(initialProfile.requests[1].method,"PUT");assert.equal(initialProfile.requests[1].body.expectedRevision,0);
+const existingProfile=await profileHarness(profileA,{profile:profileB,revision:4});assert.equal(existingProfile.applied[0].teams[0].name,"Custom");assert.equal(existingProfile.requests.length,1);
+const pendingProfile=await profileHarness(profileB,{profile:profileA,revision:4},profileA);assert.equal(pendingProfile.requests[1].body.expectedRevision,4);
+const other={...clone(profileA),teams:[{id:"A",name:"Other device"},{id:"B",name:"FLAMINGOS"}]};const conflict=await profileHarness(profileB,{profile:other,revision:5},profileA);assert.equal(conflict.env.sync.blocked,true);assert.equal(conflict.requests.length,1);
+console.log("Account team profile initialization, restore, pending sync and conflict checks passed.");

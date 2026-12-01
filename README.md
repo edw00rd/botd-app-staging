@@ -4,6 +4,12 @@ Copyright © 2026 FENRIR LLC. All rights reserved.
 
 **Staging UI milestone: V7.1.30 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
 
+## Premium account roster synchronization and play compatibility — November 30, 2026
+
+- First successful account profile lookup initializes the existing default or locally customized roster if no server profile exists. Subsequent edits synchronize automatically after a debounce; login/reconnect/focus retrieve the account profile. Pending edits are retained on conflict. Sync and reload remain available as recovery controls.
+- Plays require enough distinct roster members for each team and role across all variations. Exact line/position matches are preferred; other eligible players can fill a role. Incompatible plays do not open or mutate the roster. No temporary players are created. Account-profile changes that make the current board incompatible protect a local recovery snapshot before clearing the board.
+- Staging only. No schema migration. Real two-device and cross-account browser acceptance remains necessary.
+
 ## Separate team profiles and neutral tactical plays — November 30, 2026
 
 - Account-level active two-side team profile stored in Staging Supabase; save/load in Teams & Rink, startup pull, revision conflict protection, local backup before replacing existing settings. No automatic upload on login.
