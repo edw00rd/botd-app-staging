@@ -2395,7 +2395,7 @@ function v7StartDraftEngine(){
   // Read the saved association before markClean removes an inactive association.
   let saved=null;try{saved=JSON.parse(localStorage.getItem(v7DraftKey())||"null")}catch{}
   v7Draft.started=true;v7DraftMarkClean();
-  if(v7DeviceMode!=="edit")return;
+  if(v7DeviceMode!=="edit"){if(v7ReadPendingSave())v7Draft.pendingAttach=false;return}
   try{
     if(saved?.id&&/^[0-9a-f-]{36}$/i.test(saved.id)&&Number.isSafeInteger(saved.revision)&&saved.revision>0&&typeof saved.title==="string"){
       const kind=$("#v7CloudKind").value;$("#v7CloudKind").value=saved.kind==="drill"?"drill":"play";
@@ -2609,6 +2609,7 @@ async function v7CloudSave(asCopy,automatic=false){
     completed=true;v7Draft.pendingAttach=true;v7Draft.retryAfter=0;
     if(!op.automatic){
       v7ClearRecovery(play);
+      const recoveredIndex=userPlays.findIndex(item=>item.id===play.id);if(recoveredIndex>=0){userPlays.splice(recoveredIndex,1);try{renderPlaybook();saveSession()}catch{}}
       v7SaveNotice("Saved to Cloud: "+name+" (version "+result.play.committed_version+").");
       try{await v7CloudRefreshPlays()}catch(error){v7CloudStatus("Saved to Cloud. Refresh the library to see the saved play.")}
     }
@@ -2654,6 +2655,7 @@ async function v7CloudOpenPlay(playId){
   }catch(error){v7CloudStatus("Could not open cloud play: "+error.message)}
 }
 async function v7CloudImportLocal(){
+  if(v7ReadPendingSave()){v7CloudStatus("Resolve the pending save before importing local recovery copies.");return}
   if(v7Cloud.busy){v7SaveNotice("A cloud operation is already running.");return}
   if(!v7Cloud.bookId){v7CloudStatus("Create or select a cloud playbook first.");return}
   if(!userPlays.length){v7CloudStatus("No local saved plays to copy.");return}

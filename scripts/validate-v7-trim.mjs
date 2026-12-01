@@ -3,7 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const app=fs.readFileSync(new URL("../private/app-v6.8.html.txt",import.meta.url),"utf8");
-assert.match(app,/V7\.1\.30 Preview/);
+assert.match(app,/V7\.1\.31 Preview/);
 for(const marker of [
   'id="v729TrimBtn"', 'data-v729-selection', 'data-v729-handle="start"',
   'data-v729-handle="end"', 'function v729TrimPointerDown(event)',
