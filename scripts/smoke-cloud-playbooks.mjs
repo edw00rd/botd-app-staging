@@ -17,7 +17,7 @@ try {
   const bookId="33333333-3333-4333-8333-333333333333";
   const playId="44444444-4444-4444-8444-444444444444";
   const versionId="55555555-5555-4555-8555-555555555555";
-  let subscribed=true,stale=false;
+  let subscribed=true,stale=false,deletedReplay=false;
   const calls=[];
   globalThis.fetch=async (url,init={})=>{
     const u=new URL(url),name=u.pathname.split("/").pop();
@@ -35,8 +35,10 @@ try {
     if(name==="botd_save_play_draft")return Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:JSON.parse(init.body).p_commit?2:1}]);
     if(name==="botd_play_versions")return Response.json([{id:versionId,play_id:playId,version_number:1,title:"Forecheck",kind:"play",created_at:"2026-11-30T00:00:00Z",content:{name:"Forecheck",timeline:{movements:[]}}}]);
     if(name==="botd_play_sources")return Response.json([]);
-    if(name==="botd_save_play_once")return Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:1}]);
+    if(name==="botd_save_play_once")return deletedReplay?Response.json({code:"55000",message:"Saved play has been deleted or moved to Recently Deleted"},{status:400}):Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:1}]);
     if(name==="botd_set_play_archived")return Response.json(stale?[]:[{play_id:playId,revision:4,committed_version:2,archived_at:JSON.parse(init.body).p_archive?"2026-12-01T00:00:00Z":null}]);
+    if(name==="botd_set_playbook_archived")return Response.json(stale?[]:[{playbook_id:bookId,revision:2,archived_at:JSON.parse(init.body).p_archive?"2026-12-01T00:00:00Z":null}]);
+    if(name==="botd_delete_trash")return Response.json(stale?0:1);
     if(name==="botd_copy_own_version"||name==="botd_fork_own_version")return Response.json([{play_id:playId,revision:1,committed_version:1}]);
     if(name==="botd_restore_play_version")return Response.json(stale?[]:[{play_id:playId,revision:3}]);
     throw new Error("Unexpected Supabase call: "+u.pathname);
@@ -99,13 +101,22 @@ try {
   const requestId="66666666-6666-4666-8666-666666666666";
   const once=await call("POST","/api/cloud/plays",{playbookId:bookId,title:"Retry",kind:"drill",content:{name:"Retry"},requestId});assert.equal(once.status,201);assert.equal(calls.at(-1).body.p_request,requestId);
   const onceUpdate=await call("PUT",`/api/cloud/plays/${playId}`,{title:"Retry",kind:"drill",expectedRevision:1,content:{name:"Retry"},requestId,commit:false});assert.equal(onceUpdate.status,200);assert.equal(calls.at(-1).body.p_request,requestId);assert.equal(calls.at(-1).body.p_commit,false);
-  const trash=await call("GET","/api/cloud/trash");assert.equal(trash.status,200);assert.ok(calls.at(-1).params.includes("archived_at=not.is.null"));assert.ok(calls.at(-1).params.includes(uid));
+  const trash=await call("GET","/api/cloud/trash");assert.equal(trash.status,200);const trashData=await trash.json();assert.ok(Array.isArray(trashData.plays)&&Array.isArray(trashData.playbooks));assert.ok(calls.slice(-2).every(c=>c.params.includes("archived_at=not.is.null")&&c.params.includes(uid)));
+  const archivedBook=await call("POST",`/api/cloud/playbooks/${bookId}/archive`,{expectedRevision:1});assert.equal((await archivedBook.json()).playbook.playbook_id,bookId);assert.equal(calls.at(-1).body.p_archive,true);
+  const restoredBook=await call("POST",`/api/cloud/playbooks/${bookId}/unarchive`,{expectedRevision:2});assert.equal(restoredBook.status,200);assert.equal(calls.at(-1).body.p_archive,false);
+  await rejection(()=>call("POST","/api/cloud/trash/purge",{kind:"play",id:playId,expectedRevision:4}),400,"confirmation_required");
+  const purged=await call("POST","/api/cloud/trash/purge",{kind:"play",id:playId,expectedRevision:4,confirm:true});assert.equal((await purged.json()).deleted,1);assert.equal(calls.at(-1).body.p_id,playId);
+  const emptied=await call("POST","/api/cloud/trash/purge",{kind:"all",confirm:true});assert.equal((await emptied.json()).deleted,1);assert.equal(calls.at(-1).body.p_id,null);
+  deletedReplay=true;
+  await rejection(()=>call("POST","/api/cloud/plays",{playbookId:bookId,title:"Retry",kind:"drill",content:{name:"Retry"},requestId}),409,"revision_conflict");
+  deletedReplay=false;
   const archive=await call("POST",`/api/cloud/plays/${playId}/archive`,{expectedRevision:3});assert.equal(archive.status,200);assert.equal(calls.at(-1).body.p_archive,true);
   const unarchive=await call("POST",`/api/cloud/plays/${playId}/unarchive`,{expectedRevision:4});assert.equal(unarchive.status,200);assert.equal(calls.at(-1).body.p_archive,false);
   const profile=await call("GET","/api/cloud/team-profile");assert.equal((await profile.json()).profile.revision,1);assert.ok(calls.at(-1).params.includes(uid));
   const payload={teams:[{id:"A"},{id:"B"}],rosters:{A:[],B:[]}};
   const profileSaved=await call("PUT","/api/cloud/team-profile",{profile:payload,expectedRevision:1});assert.equal((await profileSaved.json()).revision,2);assert.equal(calls.at(-1).body.p_expected_revision,1);
   stale=true;
+  await rejection(()=>call("POST","/api/cloud/trash/purge",{kind:"playbook",id:bookId,expectedRevision:2,confirm:true}),409,"revision_conflict");
   await rejection(()=>call("POST",`/api/cloud/plays/${playId}/unarchive`,{expectedRevision:4}),409,"revision_conflict");
   await rejection(()=>call("PUT","/api/cloud/team-profile",{profile:payload,expectedRevision:1}),409,"revision_conflict");
   await rejection(()=>call("PUT",`/api/cloud/plays/${playId}`,{

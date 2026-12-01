@@ -1,5 +1,14 @@
 # B.O.T.D. Hockey Playbook Studio — Release Notes
 
+## V7.1.32 — 30-day Recently Deleted retention (staging only)
+
+- Deleted plays, drills and playbooks have a 30-day server-enforced recovery window and countdown. Nightly purge runs at 10:00 UTC. Explicit Delete Forever and Empty Recently Deleted require confirmation.
+- Purge removes play JSON, committed versions and memberships. Forks remain independent; lineage snapshots retain only source identifiers, title, author, version and hash. Compact ID tombstones and save receipts prevent replay without retaining original animation content.
+- Playbooks are containers: shared plays survive, and otherwise orphaned plays move to an active Unfiled Plays book. Delete plays individually to remove their content.
+- Existing recovery journal handles deleted-item conflicts without silently recreating the deleted cloud record. Production remains unchanged. Browser acceptance and multi-device offline tests remain required.
+
+---
+
 ## V7.1.31 — Durable save retries and Recently Deleted (staging only)
 
 - Account-scoped pending-save journal records the exact payload and request UUID before dispatch; reconnect/reload replays the same operation. Server transaction receipts make retries idempotent without overwriting newer revisions. Includes Save Play, Save As, local imports and version-fork requests; ambiguous acknowledgments can be safely retried.

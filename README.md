@@ -1,8 +1,15 @@
-# B.O.T.D. Hockey Playbook Studio — V7.1.31 staging preview
+# B.O.T.D. Hockey Playbook Studio — V7.1.32 staging preview
 
 Copyright © 2026 FENRIR LLC. All rights reserved.
 
-**Staging UI milestone: V7.1.31 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+**Staging UI milestone: V7.1.32 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+
+## V7.1.32 — 30-day Recently Deleted retention (staging only)
+
+- Deleted plays, drills and playbooks have a 30-day server-enforced recovery window and countdown. Nightly purge runs at 10:00 UTC. Explicit Delete Forever and Empty Recently Deleted require confirmation.
+- Purge removes play JSON, committed versions and memberships. Forks remain independent; lineage snapshots retain only source identifiers, title, author, version and hash. Compact ID tombstones and save receipts prevent replay without retaining original animation content.
+- Playbooks are containers: shared plays survive, and otherwise orphaned plays move to an active Unfiled Plays book. Delete plays individually to remove their content.
+- Existing recovery journal handles deleted-item conflicts without silently recreating the deleted cloud record. Production remains unchanged. Browser acceptance and multi-device offline tests remain required.
 
 ## V7.1.31 — Durable save retries and Recently Deleted (staging only)
 

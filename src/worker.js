@@ -2311,6 +2311,10 @@ async function cloudDb(env, token, tablePath, options, deps) {
   let data;
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
+    // Terminal deletion and stale-destination conflicts must not loop in the offline journal.
+    if (data?.code === "55000" || (data?.code === "42501" && ["Destination unavailable","Source unavailable","Source version unavailable","playbook not found or not writable"].includes(data?.message))) {
+      throw new deps.AppError(409,"revision_conflict","The saved item or its destination is no longer available. Your local recovery copy is retained.");
+    }
     // Do not expose database details, table names, or contents to browsers.
     throw new deps.AppError(
       response.status === 401 || response.status === 403 ? 403 : 502,
@@ -2386,6 +2390,8 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   const bookEntries = path.match(/^\/api\/cloud\/playbooks\/([0-9a-f-]{36})\/plays$/i);
   if (bookEntries && request.method === "GET") {
     const playbookId = uuid(bookEntries[1], deps.AppError);
+    const activeBook=await query("botd_playbooks",{select:"id",id:"eq."+playbookId,owner_id:"eq."+session.user.id,archived_at:"is.null",limit:"1"});
+    if(!activeBook?.length)throw new deps.AppError(404,"playbook_not_found","Playbook not found.");
     const rows = await query("botd_playbook_entries", {
       select: "play_id,sort_order,botd_plays!inner(id,title,kind,revision,committed_version,updated_at)",
       "botd_plays.archived_at":"is.null", playbook_id: `eq.${playbookId}`, order: "sort_order.asc", limit: "200",
@@ -2428,8 +2434,35 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   if(path==="/api/cloud/trash"&&request.method==="GET"){
     const offset=Number(new URL(request.url).searchParams.get("offset")||0);
     if(!Number.isSafeInteger(offset)||offset<0||offset>100000)throw new deps.AppError(400,"invalid_offset","Invalid trash page.");
-    const rows=await query("botd_plays",{select:"id,title,kind,revision,committed_version,archived_at",owner_id:"eq."+session.user.id,archived_at:"not.is.null",order:"archived_at.desc,id.asc",limit:"51",offset:String(offset)});
-    return reply({ok:true,plays:(rows||[]).slice(0,50),nextOffset:rows?.length>50?offset+50:null});
+    const filter={owner_id:"eq."+session.user.id,archived_at:"not.is.null",order:"archived_at.desc,id.asc",limit:"51",offset:String(offset)};
+    const [books,plays]=await Promise.all([
+      query("botd_playbooks",{select:"id,name,revision,archived_at",...filter}),
+      query("botd_plays",{select:"id,title,kind,revision,committed_version,archived_at",...filter}),
+    ]);
+    const now=Date.now();
+    const expiry=row=>{
+      const date=Date.parse(row.archived_at)+30*86400000;
+      return {...row,expires_at:Number.isFinite(date)?new Date(date).toISOString():null,days_remaining:Number.isFinite(date)?Math.max(0,Math.ceil((date-now)/86400000)):0};
+    };
+    return reply({ok:true,plays:(plays||[]).slice(0,50).map(expiry),playbooks:(books||[]).slice(0,50).map(expiry),nextOffset:plays?.length>50||books?.length>50?offset+50:null});
+  }
+  if(path==="/api/cloud/trash/purge"&&request.method==="POST"){
+    const body=await cloudBody(request,deps.AppError);
+    if(body.confirm!==true||!["play","playbook","all"].includes(body.kind))throw new deps.AppError(400,"confirmation_required","Confirm permanent deletion.");
+    const all=body.kind==="all",revision=all?null:body.expectedRevision;
+    if(!all&&(!Number.isSafeInteger(revision)||revision<1))throw new deps.AppError(400,"invalid_revision","Expected revision required.");
+    const count=await rpc("botd_delete_trash",{p_kind:body.kind,p_id:all?null:uuid(body.id,deps.AppError),p_expected:revision});
+    if(!Number.isInteger(count)||count<0)throw new deps.AppError(502,"cloud_storage_unavailable","Deletion was not confirmed.");
+    if(!all&&count===0)throw new deps.AppError(409,"revision_conflict","This deleted item changed or is no longer available. Refresh Recently Deleted.");
+    return reply({ok:true,deleted:count});
+  }
+  const bookArchiveMatch=path.match(/^\/api\/cloud\/playbooks\/([0-9a-f-]{36})\/(archive|unarchive)$/i);
+  if(bookArchiveMatch&&request.method==="POST"){
+    const id=uuid(bookArchiveMatch[1],deps.AppError),body=await cloudBody(request,deps.AppError),rev=body.expectedRevision;
+    if(!Number.isSafeInteger(rev)||rev<1)throw new deps.AppError(400,"invalid_revision","Expected revision required.");
+    const rows=await rpc("botd_set_playbook_archived",{p_book:id,p_expected:rev,p_archive:bookArchiveMatch[2]==="archive"});
+    if(!rows?.length)throw new deps.AppError(409,"revision_conflict","The playbook changed or is unavailable.");
+    return reply({ok:true,playbook:rows[0]});
   }
   const archiveMatch=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/(archive|unarchive)$/i);
   if(archiveMatch&&request.method==="POST"){
@@ -2443,17 +2476,19 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   const versionList=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/versions$/i);
   if(versionList&&request.method==="GET"){
     const playId=uuid(versionList[1],deps.AppError);
-    const ownerPlay=await query("botd_plays",{select:"id,committed_version,revision",id:`eq.${playId}`,limit:"1"});
+    const ownerPlay=await query("botd_plays",{select:"id,committed_version,revision",id:`eq.${playId}`,archived_at:"is.null",limit:"1"});
     if(!ownerPlay?.length)throw new deps.AppError(404,"play_not_found","Play not found.");
     const rawOffset=Number(new URL(request.url).searchParams.get("offset")||0);
     if(!Number.isSafeInteger(rawOffset)||rawOffset<0||rawOffset>100000)throw new deps.AppError(400,"invalid_offset","Invalid history page.");
     const versions=await query("botd_play_versions",{select:"id,version_number,title,kind,created_at,content_sha256",play_id:`eq.${playId}`,order:"version_number.desc",limit:"51",offset:String(rawOffset)});
-    const sources=await query("botd_play_sources",{select:"source_version_id,contribution,created_at,botd_play_versions(id,play_id,version_number,title)",derived_play_id:`eq.${playId}`});
+    const sources=await query("botd_play_sources",{select:"source_version_id,source_play_id,source_version_number,source_title,source_content_sha256,contribution,created_at,botd_play_versions(id,play_id,version_number,title)",derived_play_id:`eq.${playId}`});
     return reply({ok:true,versions:(versions||[]).slice(0,50),nextOffset:versions?.length>50?rawOffset+50:null,sources:sources||[],play:ownerPlay[0]});
   }
   const versionMatch=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/versions\/([0-9a-f-]{36})(?:\/(restore|fork))?$/i);
   if(versionMatch){
     const playId=uuid(versionMatch[1],deps.AppError),versionId=uuid(versionMatch[2],deps.AppError),action=versionMatch[3];
+    const activePlay=await query("botd_plays",{select:"id",id:"eq."+playId,archived_at:"is.null",limit:"1"});
+    if(!activePlay?.length)throw new deps.AppError(404,"play_not_found","Play not found.");
     const versions=await query("botd_play_versions",{select:"id,play_id,version_number,title,kind,created_at,content,content_sha256",id:`eq.${versionId}`,play_id:`eq.${playId}`,limit:"1"});
     if(!versions?.length)throw new deps.AppError(404,"version_not_found","Version not found.");
     const version=versions[0];
