@@ -1,8 +1,14 @@
-# B.O.T.D. Hockey Playbook Studio — V7.1.30 staging preview
+# B.O.T.D. Hockey Playbook Studio — V7.1.31 staging preview
 
 Copyright © 2026 FENRIR LLC. All rights reserved.
 
-**Staging UI milestone: V7.1.30 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+**Staging UI milestone: V7.1.31 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+
+## V7.1.31 — Durable save retries and Recently Deleted (staging only)
+
+- Account-scoped pending-save journal records the exact payload and request UUID before dispatch; reconnect/reload replays the same operation. Server transaction receipts make retries idempotent without overwriting newer revisions. Includes Save Play, Save As, local imports and version-fork requests; ambiguous acknowledgments can be safely retried.
+- Recently Deleted uses revision-checked soft archive and restore; original IDs, membership, committed versions and lineage remain intact. No permanent deletion or automatic expiration.
+- Direct-editor heartbeat now distinguishes a transient fetch failure from server denial. Offline editing requires an already loaded authenticated workspace; cold-start offline is not supported. Multi-device and authenticated browser acceptance remain required.
 
 ## Premium account roster synchronization and play compatibility — November 30, 2026
 

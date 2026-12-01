@@ -22,3 +22,7 @@ Baseline: staging commit f8f37a266195153216c15337eb31eb8634ae1fa8; successful de
 
 ## Step 4 — Team collaboration
 - [ ] Begin only after Phase 1–3 acceptance; design owner, head coach, assistant coach, player and parent permissions with server-side enforcement. Players receive playback access, not editable source JSON.
+
+## V7.1.31 implementation notes
+- Additive staging migration 20261201194515: transactional request receipts and revision-safe archive/restore. Synthetic two-account database test passed within a rolled-back transaction (receipt replay, version commit, copy lineage, archive membership, stale restore and owner isolation).
+- Source candidate implements account-local durable pending save, retry, and Recently Deleted. Cold-start offline and live multi-device acceptance remain outstanding; no permanent deletion or automatic expiry.

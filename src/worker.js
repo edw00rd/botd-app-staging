@@ -2387,8 +2387,8 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   if (bookEntries && request.method === "GET") {
     const playbookId = uuid(bookEntries[1], deps.AppError);
     const rows = await query("botd_playbook_entries", {
-      select: "play_id,sort_order,botd_plays(id,title,kind,revision,committed_version,updated_at)",
-      playbook_id: `eq.${playbookId}`, order: "sort_order.asc", limit: "200",
+      select: "play_id,sort_order,botd_plays!inner(id,title,kind,revision,committed_version,updated_at)",
+      "botd_plays.archived_at":"is.null", playbook_id: `eq.${playbookId}`, order: "sort_order.asc", limit: "200",
     });
     return reply({ ok: true, plays: rows });
   }
@@ -2399,9 +2399,9 @@ async function handleCloudPlaybooks(request, env, path, deps) {
     const name = title(body.title, deps.AppError);
     const kind = body.kind === "drill" ? "drill" : "play";
     const payload=content(body.content,deps.AppError);
-    let rows;
+    let rows,sourceId=null;
     if(body.sourceVersionId!==undefined||body.sourcePlayId!==undefined){
-      let sourceId=body.sourceVersionId;
+      sourceId=body.sourceVersionId;
       if(!sourceId){
         const sourcePlayId=uuid(body.sourcePlayId,deps.AppError);
         const version=Number(body.sourceVersionNumber);
@@ -2410,7 +2410,12 @@ async function handleCloudPlaybooks(request, env, path, deps) {
         if(!source?.length)throw new deps.AppError(404,"version_not_found","Source version not found.");
         sourceId=source[0].id;
       }
-      rows=await rpc("botd_copy_own_version",{p_version:uuid(sourceId,deps.AppError),p_book:playbookId,p_title:name,p_kind:kind,p_content:payload});
+      sourceId=uuid(sourceId,deps.AppError);
+    }
+    if(body.requestId!==undefined){
+      rows=await rpc("botd_save_play_once",{p_request:uuid(body.requestId,deps.AppError),p_book:playbookId,p_play:null,p_expected:null,p_source:sourceId,p_title:name,p_kind:kind,p_content:payload,p_commit:true});
+    }else if(sourceId){
+      rows=await rpc("botd_copy_own_version",{p_version:sourceId,p_book:playbookId,p_title:name,p_kind:kind,p_content:payload});
     }else{
       rows=await rpc("botd_cloud_create_play",{p_playbook_id:playbookId,p_title:name,p_kind:kind,p_content:payload});
     }
@@ -2418,6 +2423,21 @@ async function handleCloudPlaybooks(request, env, path, deps) {
       throw new deps.AppError(502, "cloud_save_failed", "Could not save this play.");
     }
     return reply({ ok: true, play: {...rows[0],committed_version:rows[0].committed_version||1} }, 201);
+  }
+
+  if(path==="/api/cloud/trash"&&request.method==="GET"){
+    const offset=Number(new URL(request.url).searchParams.get("offset")||0);
+    if(!Number.isSafeInteger(offset)||offset<0||offset>100000)throw new deps.AppError(400,"invalid_offset","Invalid trash page.");
+    const rows=await query("botd_plays",{select:"id,title,kind,revision,committed_version,archived_at",owner_id:"eq."+session.user.id,archived_at:"not.is.null",order:"archived_at.desc,id.asc",limit:"51",offset:String(offset)});
+    return reply({ok:true,plays:(rows||[]).slice(0,50),nextOffset:rows?.length>50?offset+50:null});
+  }
+  const archiveMatch=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/(archive|unarchive)$/i);
+  if(archiveMatch&&request.method==="POST"){
+    const playId=uuid(archiveMatch[1],deps.AppError),body=await cloudBody(request,deps.AppError),rev=Number(body.expectedRevision);
+    if(!Number.isSafeInteger(rev)||rev<1)throw new deps.AppError(400,"invalid_revision","Expected revision required.");
+    const rows=await rpc("botd_set_play_archived",{p_play:playId,p_expected:rev,p_archive:archiveMatch[2]==="archive"});
+    if(!rows?.length)throw new deps.AppError(409,"revision_conflict","The play changed or is unavailable. Refresh the library or Recently Deleted.");
+    return reply({ok:true,play:rows[0]});
   }
 
   const versionList=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/versions$/i);
@@ -2447,7 +2467,8 @@ async function handleCloudPlaybooks(request, env, path, deps) {
     }
     if(action==="fork"&&request.method==="POST"){
       const body=await cloudBody(request,deps.AppError);
-      const rows=await rpc("botd_fork_own_version",{p_source_version:versionId,p_book:uuid(body.playbookId,deps.AppError),p_title:title(body.title,deps.AppError)});
+      const book=uuid(body.playbookId,deps.AppError),name=title(body.title,deps.AppError);
+      const rows=body.requestId===undefined?await rpc("botd_fork_own_version",{p_source_version:versionId,p_book:book,p_title:name}):await rpc("botd_save_play_once",{p_request:uuid(body.requestId,deps.AppError),p_book:book,p_play:null,p_expected:null,p_source:versionId,p_title:name,p_kind:version.kind,p_content:version.content,p_commit:true});
       if(!rows?.length)throw new deps.AppError(502,"cloud_save_failed","Could not fork this version.");
       return reply({ok:true,play:{...rows[0],committed_version:1}},201);
     }
@@ -2477,13 +2498,10 @@ async function handleCloudPlaybooks(request, env, path, deps) {
       }
       let kind=body.kind==="drill"?"drill":body.kind==="play"?"play":null;
       if(!kind){const current=await query("botd_plays",{select:"kind",id:`eq.${playId}`,limit:"1"});if(!current?.length)throw new deps.AppError(404,"play_not_found","Play not found.");kind=current[0].kind==="drill"?"drill":"play"}
-      const rows = await rpc("botd_save_play_draft", {
-        p_play_id: playId, p_expected_revision: revision,
-        p_title: title(body.title, deps.AppError),
-        p_kind: kind,
-        p_content: content(body.content, deps.AppError),
-        p_commit: body.commit!==false,
-      });
+      const name=title(body.title,deps.AppError),payload=content(body.content,deps.AppError);
+      const rows = body.requestId===undefined?await rpc("botd_save_play_draft", {
+        p_play_id: playId, p_expected_revision: revision,p_title:name,p_kind:kind,p_content:payload,p_commit:body.commit!==false,
+      }):await rpc("botd_save_play_once",{p_request:uuid(body.requestId,deps.AppError),p_book:null,p_play:playId,p_expected:revision,p_source:null,p_title:name,p_kind:kind,p_content:payload,p_commit:body.commit!==false});
       if (!Array.isArray(rows) || !rows.length) {
         throw new deps.AppError(409, "revision_conflict",
           "This play changed on another device. Reload or save a new copy.");

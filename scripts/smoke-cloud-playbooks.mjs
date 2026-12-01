@@ -35,6 +35,8 @@ try {
     if(name==="botd_save_play_draft")return Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:JSON.parse(init.body).p_commit?2:1}]);
     if(name==="botd_play_versions")return Response.json([{id:versionId,play_id:playId,version_number:1,title:"Forecheck",kind:"play",created_at:"2026-11-30T00:00:00Z",content:{name:"Forecheck",timeline:{movements:[]}}}]);
     if(name==="botd_play_sources")return Response.json([]);
+    if(name==="botd_save_play_once")return Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:1}]);
+    if(name==="botd_set_play_archived")return Response.json(stale?[]:[{play_id:playId,revision:4,committed_version:2,archived_at:JSON.parse(init.body).p_archive?"2026-12-01T00:00:00Z":null}]);
     if(name==="botd_copy_own_version"||name==="botd_fork_own_version")return Response.json([{play_id:playId,revision:1,committed_version:1}]);
     if(name==="botd_restore_play_version")return Response.json(stale?[]:[{play_id:playId,revision:3}]);
     throw new Error("Unexpected Supabase call: "+u.pathname);
@@ -94,10 +96,17 @@ try {
   const restore=await call("POST",`/api/cloud/plays/${playId}/versions/${versionId}/restore`,{expectedRevision:2});assert.equal((await restore.json()).play.revision,3);
   const fork=await call("POST",`/api/cloud/plays/${playId}/versions/${versionId}/fork`,{playbookId:bookId,title:"Fork"});assert.equal((await fork.json()).play.committed_version,1);
   const copy=await call("POST","/api/cloud/plays",{playbookId:bookId,title:"Copy",sourcePlayId:playId,sourceVersionNumber:1,content:{name:"Copy",teams:[{name:"private"}],rosters:{A:[]}}});assert.equal((await copy.json()).play.committed_version,1);assert.equal(calls.at(-1).body.p_version,versionId);assert.equal(calls.at(-1).body.p_content.teams,undefined);
+  const requestId="66666666-6666-4666-8666-666666666666";
+  const once=await call("POST","/api/cloud/plays",{playbookId:bookId,title:"Retry",kind:"drill",content:{name:"Retry"},requestId});assert.equal(once.status,201);assert.equal(calls.at(-1).body.p_request,requestId);
+  const onceUpdate=await call("PUT",`/api/cloud/plays/${playId}`,{title:"Retry",kind:"drill",expectedRevision:1,content:{name:"Retry"},requestId,commit:false});assert.equal(onceUpdate.status,200);assert.equal(calls.at(-1).body.p_request,requestId);assert.equal(calls.at(-1).body.p_commit,false);
+  const trash=await call("GET","/api/cloud/trash");assert.equal(trash.status,200);assert.ok(calls.at(-1).params.includes("archived_at=not.is.null"));assert.ok(calls.at(-1).params.includes(uid));
+  const archive=await call("POST",`/api/cloud/plays/${playId}/archive`,{expectedRevision:3});assert.equal(archive.status,200);assert.equal(calls.at(-1).body.p_archive,true);
+  const unarchive=await call("POST",`/api/cloud/plays/${playId}/unarchive`,{expectedRevision:4});assert.equal(unarchive.status,200);assert.equal(calls.at(-1).body.p_archive,false);
   const profile=await call("GET","/api/cloud/team-profile");assert.equal((await profile.json()).profile.revision,1);assert.ok(calls.at(-1).params.includes(uid));
   const payload={teams:[{id:"A"},{id:"B"}],rosters:{A:[],B:[]}};
   const profileSaved=await call("PUT","/api/cloud/team-profile",{profile:payload,expectedRevision:1});assert.equal((await profileSaved.json()).revision,2);assert.equal(calls.at(-1).body.p_expected_revision,1);
   stale=true;
+  await rejection(()=>call("POST",`/api/cloud/plays/${playId}/unarchive`,{expectedRevision:4}),409,"revision_conflict");
   await rejection(()=>call("PUT","/api/cloud/team-profile",{profile:payload,expectedRevision:1}),409,"revision_conflict");
   await rejection(()=>call("PUT",`/api/cloud/plays/${playId}`,{
     title:"Stale edit",expectedRevision:1,content:{name:"Stale"}
