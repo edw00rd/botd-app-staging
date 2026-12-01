@@ -1,5 +1,13 @@
 # B.O.T.D. Hockey Playbook Studio — Release Notes
 
+## V7.1.34 — Phone playback focus and route selection (staging only)
+
+- AT-003: phone full-screen button now visibly expands the available app viewport with a compact header and persistent exit control. iPhone Safari browser chrome cannot be forcibly hidden; the app uses focus mode when native document fullscreen is unavailable.
+- AT-004: read-only phone playback controls include play option and puck route selectors synchronized with the loaded play. Switching a route restarts playback at the beginning; the editing timeline stays hidden and server-side editing remains prohibited.
+- Phone layout releases the hidden timeline's grid space. Desktop/tablet editing remains unchanged. Manual phone acceptance is still required.
+
+---
+
 ## V7.1.33 — Acceptance fixes AT-001 and AT-002 (staging only)
 
 - Active Devices remains open while its 30-second heartbeat refreshes the device list. Explicit close or successful session/edit transfer dismisses it.

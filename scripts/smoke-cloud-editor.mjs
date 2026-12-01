@@ -6,8 +6,8 @@ const script=app.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(script,"Editable app script must exist");
 new Function(script);
 for(const marker of [
-  "B.O.T.D. Hockey Playbook Studio V7.1.33 Preview",
-  "V7.1.33 Preview · staging",
+  "B.O.T.D. Hockey Playbook Studio V7.1.34 Preview",
+  "V7.1.34 Preview · staging",
  'id="v7CloudLibrary"','id="v7CloudBookSelect"','id="v7CloudNewBook"',
  'id="v7CloudSave"','id="v7CloudSaveCopy"','id="v7CloudImportLocal"',
  'id="v7CloudPlayList"','function v7CloudApi(','function v7CloudSave(',
@@ -189,3 +189,22 @@ assert.equal(phoneMode.context.document.body.dataset.botdDeviceCategory,"phone")
 assert.ok(app.includes('if(v7DeviceCategory==="phone"&&mode==="edit")mode="view";'));
 assert.ok(app.includes('id="v733PhonePlayback"'));
 console.log("AT-001 heartbeat dialog persistence and AT-002 phone playback restrictions passed.");
+
+// AT-003: unsupported native fullscreen must expand the app viewport and toggle back.
+const focusStart=shellSource.indexOf("function fullscreenIsActive()");
+const focusEnd=shellSource.indexOf("function unloadProtectedApp()",focusStart);
+const focusAttrs={},focusButton={setAttribute(k,v){focusAttrs[k]=v}};
+const focusDocument={body:{dataset:{}},fullscreenElement:null,fullscreenEnabled:false,documentElement:{}};
+const focusContext={fullscreenFallback:false,deviceState:{category:"phone"},navigator:{userAgent:"iPhone"},document:focusDocument,elements:{fullscreenButton:focusButton},postEditorCommand(){}};
+vm.runInNewContext(shellSource.slice(focusStart,focusEnd),focusContext);
+await vm.runInNewContext("toggleApplicationFullscreen()",focusContext);
+assert.equal(focusDocument.body.dataset.botdFocus,"true");assert.equal(focusAttrs["aria-pressed"],"true");
+await vm.runInNewContext("toggleApplicationFullscreen()",focusContext);
+assert.equal(focusDocument.body.dataset.botdFocus,"false");assert.equal(focusAttrs["aria-pressed"],"false");
+// AT-004: both read-only choice selectors exist outside the timeline and are populated from state.
+assert.ok(app.indexOf('id="v734PhoneTake"')<app.indexOf('id="timelineDock"'));
+assert.ok(app.includes('[$("#timelineTakeSelect"),$("#v734PhoneTake")]'));
+assert.ok(app.includes('[select,$("#v734PhoneVariation")]'));
+assert.ok(app.includes('#v734PhoneVariation,#v734PhoneTake,#timelineToggleBtn'));
+assert.ok(app.includes('stopPlayback();state.timeline.activeTakeId=event.target.value;ui.playhead=0;renderAll();'));
+console.log("AT-003 phone focus and AT-004 read-only playback choices passed.");

@@ -72,6 +72,14 @@ Proprietary software. No source-code license is granted.
     #deviceDialog [hidden]{display:none!important}
     body[data-botd-device-category="phone"] #editorActions{display:none!important}
     body[data-botd-device-category="phone"] #headerMeta{display:none!important}
+    /* iPhone Safari cannot fullscreen arbitrary elements: use the available viewport. */
+    body[data-botd-device-category="phone"][data-botd-focus="true"] .masthead{height:40px;min-height:40px;padding:2px 6px}
+    body[data-botd-device-category="phone"][data-botd-focus="true"] .masthead .mark,
+    body[data-botd-device-category="phone"][data-botd-focus="true"] #headerActions,
+    body[data-botd-device-category="phone"][data-botd-focus="true"] #headerSubscription{display:none!important}
+    body[data-botd-device-category="phone"][data-botd-focus="true"] .brand{flex:1;min-width:0}
+    body[data-botd-device-category="phone"][data-botd-focus="true"] .app-view{inset:40px 0 0}
+    body[data-botd-device-category="phone"][data-botd-focus="true"] #fullscreenButton{margin-left:auto;flex:0 0 36px;width:36px;height:34px;min-height:34px}
     #deviceDialog button:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
     @media(max-width:420px){#deviceDialog .dialog-actions .btn{flex:1 1 100%}.device-row{flex-wrap:wrap}}
     .footer{padding:15px;text-align:center;color:#7f9bac;font-size:10px}.footer a{color:#9bcde1}
@@ -87,7 +95,7 @@ Proprietary software. No source-code license is granted.
       <img class="mark" src="/botd-logo.webp" alt="B.O.T.D. logo">
       <div class="brand">
         <strong>B.O.T.D. HOCKEY PLAYBOOK STUDIO</strong>
-        <span class="brand-version" title="V7.1.33 staging UI · compatible with 6.8.2 play files">V7.1.33 Preview</span>
+        <span class="brand-version" title="V7.1.34 staging UI · compatible with 6.8.2 play files">V7.1.34 Preview</span>
         <span id="headerSubscription" class="brand-subscription hidden" aria-live="polite"><span id="headerSubscriptionText" class="brand-subscription-text"></span><span id="headerSecureLock" class="header-secure-lock hidden" role="img" aria-label="Secure access" title="Secure access"><svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M3 6V4a3 3 0 0 1 6 0v2h.75A1.25 1.25 0 0 1 11 7.25v5.5A1.25 1.25 0 0 1 9.75 14h-7.5A1.25 1.25 0 0 1 1 12.75v-5.5A1.25 1.25 0 0 1 2.25 6H3Zm1.5 0h3V4a1.5 1.5 0 0 0-3 0v2Z"></path></svg></span></span>
       </div>
       <div id="editorActions" class="header-editor-actions hidden" aria-label="Play controls">
@@ -189,7 +197,7 @@ Proprietary software. No source-code license is granted.
 
     <section id="appView" class="app-view hidden" aria-label="B.O.T.D. Hockey Playbook Studio">
       <div id="appGraceWarning" class="app-grace-warning hidden" role="alert"></div>
-      <iframe id="appFrame" class="app-frame" title="B.O.T.D. Hockey Playbook Studio V7.1.33 Preview" referrerpolicy="same-origin"></iframe>
+      <iframe id="appFrame" class="app-frame" title="B.O.T.D. Hockey Playbook Studio V7.1.34 Preview" referrerpolicy="same-origin"></iframe>
     </section>
 
     <footer class="footer">© 2026 FENRIR LLC. All rights reserved. · <a href="https://botdhockey.com/">Product site</a> · <a href="https://botdhockey.com/terms/">Terms</a> · <a href="https://botdhockey.com/privacy/">Privacy</a></footer>
@@ -298,8 +306,10 @@ Proprietary software. No source-code license is granted.
 
     function syncFullscreenState() {
       const active = fullscreenIsActive();
+      document.body.dataset.botdFocus=String(active);
       elements.fullscreenButton.setAttribute("aria-pressed", String(active));
       elements.fullscreenButton.title = active ? "Exit full screen" : "Full screen";
+      elements.fullscreenButton.textContent=active?"⤡":"⛶";
       elements.fullscreenButton.setAttribute("aria-label", elements.fullscreenButton.title);
       postEditorCommand("set-focus-mode", { active });
     }
@@ -311,6 +321,9 @@ Proprietary software. No source-code license is granted.
         return;
       }
       if (!document.fullscreenElement) {
+        if (deviceState?.category==="phone" && /iPhone|iPod/i.test(navigator.userAgent||"")) {
+          fullscreenFallback=true;syncFullscreenState();return;
+        }
         if (!document.fullscreenEnabled || !document.documentElement.requestFullscreen) {
           fullscreenFallback = true;
           syncFullscreenState();
@@ -318,6 +331,8 @@ Proprietary software. No source-code license is granted.
         }
         try {
           await document.documentElement.requestFullscreen();
+          if(!document.fullscreenElement)fullscreenFallback=true;
+          syncFullscreenState();
         } catch {
           fullscreenFallback = true;
           syncFullscreenState();
