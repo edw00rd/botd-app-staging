@@ -26,7 +26,7 @@ try {
       if(init.method==="POST")return Response.json([{id:bookId,name:JSON.parse(init.body).name,revision:1}]);
       return Response.json([{id:bookId,name:"U13 Playbook",revision:1}]);
     }
-    if(name==="botd_playbook_entries")return Response.json([{play_id:playId,sort_order:0,botd_plays:{id:playId,title:"Forecheck",revision:1}}]);
+    if(name==="botd_playbook_entries")return Response.json([{play_id:playId,sort_order:0,botd_plays:{id:playId,title:"Forecheck",revision:1,card_counts:{options:3,routes_min:1,routes_max:1}}}]);
     if(name==="botd_plays")return Response.json([{id:playId,title:"Forecheck",revision:1,content:{name:"Forecheck",timeline:{movements:[]}}}]);
     if(name==="botd_teams")return Response.json([]);
     if(name==="botd_team_profiles")return Response.json([{profile:{teams:[],rosters:{A:[],B:[]}},revision:1}]);
@@ -81,7 +81,7 @@ try {
   assert.equal(calls.at(-1).body.p_kind,"drill");
   assert.ok(!calls.at(-1).headers.get("apikey").startsWith("sb_secret_"));
   const metadata=await call("GET",`/api/cloud/playbooks/${bookId}/plays`);
-  assert.equal((await metadata.json()).plays.length,1);
+  const metadataRows=(await metadata.json()).plays;assert.equal(metadataRows.length,1);assert.deepEqual(metadataRows[0].botd_plays.card_counts,{options:3,routes_min:1,routes_max:1});assert.ok(calls.at(-1).params.includes("card_counts"));
   assert.ok(!calls.at(-1).params.includes("content"));
   const loaded=await call("GET",`/api/cloud/plays/${playId}`);
   assert.equal((await loaded.json()).play.content.name,"Forecheck");

@@ -2399,7 +2399,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
     const activeBook=await query("botd_playbooks",{select:"id",id:"eq."+playbookId,owner_id:"eq."+session.user.id,archived_at:"is.null",limit:"1"});
     if(!activeBook?.length)throw new deps.AppError(404,"playbook_not_found","Playbook not found.");
     const rows = await query("botd_playbook_entries", {
-      select: "play_id,sort_order,botd_plays!inner(id,title,kind,revision,committed_version,updated_at)",
+      select: "play_id,sort_order,botd_plays!inner(id,title,kind,revision,committed_version,updated_at,card_counts)",
       "botd_plays.archived_at":"is.null", playbook_id: `eq.${playbookId}`, order: "sort_order.asc", limit: "200",
     });
     return reply({ ok: true, plays: rows });

@@ -235,3 +235,27 @@ console.log("AT-005 staging footer and phone toolbar layout contracts passed.");
    assert.ok(script.includes('Enter a meaningful name before saving this play or drill.'));
    console.log("Recovery isolation, meaningful naming and discard safeguards passed.");
  }
+
+ // Library metadata and the current workspace identity must not depend on opening each play.
+ {
+   const start=script.indexOf("function v740FormatCardCounts("),end=script.indexOf("function v7CloudRender(",start);
+   const format=new Function(script.slice(start,end)+";return v740FormatCardCounts;")();
+   assert.equal(format({options:3,routes_min:1,routes_max:1}),"3 play options + 1 puck route");
+   assert.equal(format({options:1,routes_min:2,routes_max:2}),"1 play option + 2 puck routes");
+   assert.equal(format({options:3,routes_min:1,routes_max:3}),"3 play options + 1–3 puck routes per option");
+   assert.equal(format(null),"Options and routes unavailable");
+   const begin=script.indexOf("function v740WorkspaceIdentity("),stop=script.indexOf("function v7DraftStatus(",begin);
+   const cloud={playId:null,activeTitle:null,displayContext:null,committedVersion:0};
+   const identity=new Function("v7Cloud","$",script.slice(begin,stop)+";return v740WorkspaceIdentity();");
+   const label=()=>identity(cloud,()=>({value:"drill"}));
+   assert.equal(label().title,"New workspace");assert.equal(label().meta,"Not saved");
+   cloud.playId="id";cloud.activeTitle="Ricky Bobbys Drill";cloud.committedVersion=1;
+   assert.equal(label().title,"Ricky Bobbys Drill");assert.equal(label().meta,"Drill · Version 1");
+   cloud.committedVersion=2;assert.equal(label().meta,"Drill · Version 2");
+   cloud.playId=null;cloud.displayContext={title:"Earlier drill",meta:"Drill · Version 1 · Preview"};
+   assert.equal(label().meta,"Drill · Version 1 · Preview");
+   const shell=fs.readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
+   assert.ok(shell.includes('id="shellWorkspaceTitle"'));assert.ok(shell.includes("setWorkspaceIdentity(payload.workspace)"));
+   assert.ok(script.includes('workspace:v740WorkspaceIdentity()'));
+   console.log("Playbook option/route summaries and workspace identity passed.");
+ }

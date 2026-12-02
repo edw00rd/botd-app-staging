@@ -33,6 +33,7 @@ Proprietary software. No source-code license is granted.
     .masthead{height:64px;display:flex;align-items:center;gap:8px;padding:6px clamp(10px,2vw,24px);border-bottom:1px solid rgba(112,171,207,.25);background:rgba(4,15,25,.94);backdrop-filter:blur(16px);position:sticky;top:0;z-index:20;overflow:hidden}
     .mark{width:44px;height:44px;flex:0 0 44px;object-fit:contain;filter:drop-shadow(0 5px 12px rgba(0,0,0,.5))}
     .brand{min-width:108px;max-width:420px;line-height:1.04;display:grid;gap:1px;flex:1 1 320px;margin-right:auto;overflow:hidden}.brand strong{display:block;letter-spacing:.055em;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.brand-version{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#70d7ff;font-size:11px;font-weight:900;letter-spacing:.025em}.brand-subscription{display:flex;align-items:center;gap:3px;min-width:0;color:#8ff0ba;font-size:10px;font-weight:800}.brand-subscription-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.header-secure-lock{display:inline-grid;place-items:center;flex:0 0 auto;width:9px;height:10px;color:var(--gold)}.header-secure-lock svg{display:block;width:9px;height:10px;fill:currentColor}.brand-subscription.warning{color:#ffe48a}.brand-subscription.muted{color:var(--muted)}
+    .header-workspace{flex:1 1 270px;min-width:0;max-width:400px;border-left:1px solid rgba(112,171,207,.25);padding-left:12px;line-height:1.18;overflow:hidden}.header-workspace strong,.header-workspace span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.header-workspace strong{font-size:15px;font-weight:850;color:#f2f8ff}.header-workspace span{font-size:11px;color:#9bcde1;font-weight:650}@media(max-width:800px){.header-workspace{padding-left:5px;flex-basis:150px}.header-workspace strong{font-size:12px}.header-workspace span{font-size:9px}}body[data-botd-device-category="phone"] .header-workspace{flex:2 1 170px}
     .cloud-save-status{max-width:125px;font-size:10px;line-height:1.25;font-weight:800;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cloud-save-status[data-tone="saved"]{color:var(--green)}.cloud-save-status[data-tone="pending"]{color:var(--cyan)}.cloud-save-status[data-tone="warning"]{color:var(--gold)}.cloud-save-status[data-tone="error"]{color:var(--red)}@media(max-width:800px){.cloud-save-status{max-width:72px;font-size:9px}}@media(max-width:460px){.cloud-save-status{max-width:48px;font-size:8px}}
     .header-editor-actions,.header-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}.header-meta{font-size:10px;color:var(--muted);text-align:right;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.compact-label{display:none}
     .fullscreen-button{width:38px;height:38px;min-height:38px;flex:0 0 38px;padding:0;display:grid;place-items:center;font-size:19px;line-height:1;border-radius:10px}.fullscreen-button[aria-pressed="true"]{border-color:var(--cyan);background:#155b7b;box-shadow:0 0 0 2px rgba(75,215,255,.14)}
@@ -98,9 +99,10 @@ Proprietary software. No source-code license is granted.
       <img class="mark" src="/botd-logo.webp" alt="B.O.T.D. logo">
       <div class="brand">
         <strong>B.O.T.D. HOCKEY PLAYBOOK STUDIO</strong>
-        <span class="brand-version" title="V7.1.39 staging UI · compatible with 6.8.2 play files">V7.1.39 Preview</span>
+        <span class="brand-version" title="V7.1.40 staging UI · compatible with 6.8.2 play files">V7.1.40 Preview</span>
         <span id="headerSubscription" class="brand-subscription hidden" aria-live="polite"><span id="headerSubscriptionText" class="brand-subscription-text"></span><span id="headerSecureLock" class="header-secure-lock hidden" role="img" aria-label="Secure access" title="Secure access"><svg viewBox="0 0 12 14" aria-hidden="true" focusable="false"><path d="M3 6V4a3 3 0 0 1 6 0v2h.75A1.25 1.25 0 0 1 11 7.25v5.5A1.25 1.25 0 0 1 9.75 14h-7.5A1.25 1.25 0 0 1 1 12.75v-5.5A1.25 1.25 0 0 1 2.25 6H3Zm1.5 0h3V4a1.5 1.5 0 0 0-3 0v2Z"></path></svg></span></span>
       </div>
+      <div id="shellWorkspace" class="header-workspace hidden" aria-live="polite" aria-label="Current play or drill"><strong id="shellWorkspaceTitle">New workspace</strong><span id="shellWorkspaceMeta">Not saved</span></div>
       <div id="editorActions" class="header-editor-actions hidden" aria-label="Play controls">
         <button id="shellNewButton" class="btn small ghost" type="button" disabled>New</button>
         <button id="shellSaveButton" class="btn small" type="button" disabled><span class="full-label">Save play</span><span class="compact-label">Save</span></button>
@@ -200,7 +202,7 @@ Proprietary software. No source-code license is granted.
 
     <section id="appView" class="app-view hidden" aria-label="B.O.T.D. Hockey Playbook Studio">
       <div id="appGraceWarning" class="app-grace-warning hidden" role="alert"></div>
-      <iframe id="appFrame" class="app-frame" title="B.O.T.D. Hockey Playbook Studio V7.1.39 Preview" referrerpolicy="same-origin"></iframe>
+      <iframe id="appFrame" class="app-frame" title="B.O.T.D. Hockey Playbook Studio V7.1.40 Preview" referrerpolicy="same-origin"></iframe>
     </section>
 
     <footer class="footer">© 2026 FENRIR LLC. All rights reserved. · <a href="https://botdhockey.com/">Product site</a> · <a href="https://botdhockey.com/terms/">Terms</a> · <a href="https://botdhockey.com/privacy/">Privacy</a></footer>
@@ -268,9 +270,17 @@ Proprietary software. No source-code license is granted.
       return null;
     };
 
+    function setWorkspaceIdentity(workspace) {
+      const title=typeof workspace?.title==="string"&&workspace.title.trim()?workspace.title.slice(0,180):"New workspace";
+      const meta=typeof workspace?.meta==="string"&&workspace.meta.trim()?workspace.meta.slice(0,100):"Not saved";
+      const root=document.getElementById("shellWorkspace");
+      document.getElementById("shellWorkspaceTitle").textContent=title;
+      document.getElementById("shellWorkspaceMeta").textContent=meta;
+      root.title=title+" — "+meta;
+    }
     function setEditorReady(ready) {
       editorReady = Boolean(ready);
-      if(!editorReady){const node=document.getElementById("shellCloudSaveStatus");node.textContent="New workspace";node.dataset.tone="";node.title="Save a named play to enable automatic draft synchronization"}
+      if(!editorReady){setWorkspaceIdentity(null);const node=document.getElementById("shellCloudSaveStatus");node.textContent="New workspace";node.dataset.tone="";node.title="Save a named play to enable automatic draft synchronization"}
       elements.shellNewButton.disabled = !editorReady || deviceState?.editing!==true;
       elements.shellSaveButton.disabled = !editorReady || deviceState?.editing!==true;
     }
@@ -291,6 +301,7 @@ Proprietary software. No source-code license is granted.
       const editorVisible = view === "appView";
       document.getElementById("mainContent").classList.toggle("hidden", editorVisible);
       elements.editorActions.classList.toggle("hidden", !editorVisible);
+      document.getElementById("shellWorkspace").classList.toggle("hidden", !editorVisible);
       elements.fullscreenButton.classList.toggle("hidden", !editorVisible);
     }
 
@@ -863,6 +874,7 @@ Proprietary software. No source-code license is granted.
       const payload = event.data;
       if (!payload || payload.source !== "botd-editor") return;
       if(payload.type==="save-status"){
+        if(payload.workspace)setWorkspaceIdentity(payload.workspace);
         const node=document.getElementById("shellCloudSaveStatus");
         if(typeof payload.label==="string"&&payload.label.length<=160){node.textContent=payload.label;node.title=payload.detail||payload.label;node.dataset.tone=["saved","pending","warning","error"].includes(payload.tone)?payload.tone:""}
         return;
@@ -870,6 +882,7 @@ Proprietary software. No source-code license is granted.
       if(payload.type==="device-conflict"){checkDevice("status",null,true,false);return}
       if (payload.type !== "editor-ready") return;
       setEditorReady(true);
+      setWorkspaceIdentity(payload.workspace);
       postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked",category:deviceState?.category});
       syncFullscreenState();
     });
