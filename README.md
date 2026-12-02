@@ -1,8 +1,15 @@
-# B.O.T.D. Hockey Playbook Studio — V7.1.35 staging preview
+# B.O.T.D. Hockey Playbook Studio — V7.1.36 staging preview
 
 Copyright © 2026 FENRIR LLC. All rights reserved.
 
-**Staging UI milestone: V7.1.35 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+**Staging UI milestone: V7.1.36 Preview.** The saved-play schema and stable production release remain v6.8.2. This is a preview label, not a production promotion. The upper-left header displays the staging version.
+
+## V7.1.36 — Team roster leadership (staging only)
+
+- Show Captain (C) or Alternate (A) in collapsed roster summaries, independent of on-ice display settings.
+- Limit each team to one captain and three alternates; disable full assignments in both roster cards and the new-player dialog. Existing leaders remain removable and are never automatically replaced by a new assignment.
+- Validate the same limits on account profile writes. Legacy over-capacity rosters retain the first valid assignments in stored roster order; no players are removed.
+- Preserve staff restrictions, goalie confirmation, and saved-play compatibility. Production is unchanged.
 
 ## V7.1.35 — Phone playback toolbar visibility (staging only)
 

@@ -2354,6 +2354,10 @@ async function handleCloudPlaybooks(request, env, path, deps) {
       if(!Number.isSafeInteger(revision)||revision<0)throw new deps.AppError(400,"invalid_revision","A valid expected profile revision is required.");
       const profile=body.profile;
       if(!profile||!Array.isArray(profile.teams)||profile.teams.length!==2||!Array.isArray(profile.rosters?.A)||!Array.isArray(profile.rosters?.B)||new TextEncoder().encode(JSON.stringify(profile)).length>120000)throw new deps.AppError(400,"invalid_profile","Invalid or oversized team profile.");
+      for(const roster of [profile.rosters.A,profile.rosters.B]){
+        const invalid=roster.some(p=>!p||typeof p!=="object"||(p.captain===true&&p.alternate===true)||((p.role==="coach"||p.role==="manager")&&(p.captain===true||p.alternate===true)));
+        if(invalid||roster.filter(p=>p?.captain===true).length>1||roster.filter(p=>p?.alternate===true).length>3)throw new deps.AppError(400,"invalid_leadership","Each team may have at most one Captain and three Alternate Captains, with one leadership role per player.");
+      }
       const rows=await rpc("botd_save_team_profile",{p_profile:profile,p_expected_revision:revision});
       if(!Array.isArray(rows)||!rows.length)throw new deps.AppError(409,"revision_conflict","Your team profile changed on another device.");
       return reply({ok:true,revision:rows[0].revision});
