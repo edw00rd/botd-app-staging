@@ -3,7 +3,9 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const app=fs.readFileSync(new URL("../private/app-v6.8.html.txt",import.meta.url),"utf8");
-assert.match(app,/V7\.1\.36 Preview/);
+const uiVersion=app.match(/const V7_UI_VERSION="(7\.\d+\.\d+)"/)?.[1];
+assert.ok(uiVersion,"Declared staging UI version missing");
+assert.ok(app.includes(`V${uiVersion} Preview`));
 assert.ok(app.includes('letter.textContent="G";token.append(letter)'),
   "Goalie must always display G");
 assert.ok(app.includes('token.append(svgEl("circle",{r:23,fill:colors.primary,stroke:colors.trim,"stroke-width":6}))'),

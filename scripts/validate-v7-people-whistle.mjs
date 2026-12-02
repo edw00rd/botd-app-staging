@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 
 const app=fs.readFileSync(new URL("../private/app-v6.8.html.txt",import.meta.url),"utf8");
 const shell=fs.readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
-assert.match(app,/V7\.1\.36 Preview/);
-assert.match(shell,/V7\.1\.36 Preview/);
 const uiVersion=app.match(/const V7_UI_VERSION="(7\.\d+\.\d+)"/)?.[1];
 assert.ok(uiVersion,"Declared staging UI version missing");
+assert.ok(app.includes(`V${uiVersion} Preview`));
+assert.ok(shell.includes(`V${uiVersion} Preview`));
 
 
 const people={

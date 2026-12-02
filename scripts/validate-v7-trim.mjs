@@ -3,7 +3,9 @@ import fs from "node:fs";
 import vm from "node:vm";
 
 const app=fs.readFileSync(new URL("../private/app-v6.8.html.txt",import.meta.url),"utf8");
-assert.match(app,/V7\.1\.36 Preview/);
+const uiVersion=app.match(/const V7_UI_VERSION="(7\.\d+\.\d+)"/)?.[1];
+assert.ok(uiVersion,"Declared staging UI version missing");
+assert.ok(app.includes(`V${uiVersion} Preview`));
 for(const marker of [
   'id="v729TrimBtn"', 'data-v729-selection', 'data-v729-handle="start"',
   'data-v729-handle="end"', 'function v729TrimPointerDown(event)',
