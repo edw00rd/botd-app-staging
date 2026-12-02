@@ -63,13 +63,13 @@ const saveStart=script.indexOf("async function v7CloudSave(asCopy,automatic=fals
 const saveEnd=script.indexOf("\nasync function v7CloudOpenPlay",saveStart);
 assert.ok(saveStart>=0&&saveEnd>saveStart);
 assert.ok(script.includes("function saveCurrentPlay(){return v7CloudSave(false)}"));
-const runSave=async({fail=false,backup=true,existing=false,automatic=false,asCopy=false,pending=null}={})=>{
+const runSave=async({fail=false,rejectStatus=0,rejectedFingerprint=null,backup=true,existing=false,automatic=false,asCopy=false,pending=null}={})=>{
   const events=[],local=[],calls=[];
-  const c={v7DeviceMode:"edit",v7Draft:{conflict:false,lastSynced:null,lastCommitted:null,timer:0},clearTimeout:()=>{},setTimeout:()=>{},v7Cloud:{books:[],bookId:existing?"book":null,playId:existing?"id":null,revision:existing?3:0,committedVersion:existing?2:0,activeTitle:existing?"Drill":null,generation:0,busy:false},
+  const c={v7DeviceMode:"edit",v7Draft:{conflict:false,rejectedFingerprint,lastSynced:null,lastCommitted:null,timer:0},clearTimeout:()=>{},setTimeout:()=>{},v7Cloud:{books:[],bookId:existing?"book":null,playId:existing?"id":null,revision:existing?3:0,committedVersion:existing?2:0,activeTitle:existing?"Drill":null,generation:0,busy:false},
     $:()=>({value:"drill"}),prompt:()=>"Test Drill",snapshotPlay:name=>({id:"local",name}),v7DraftSnapshot:name=>({play:{id:"local",name:name||"Test Drill"},kind:"drill",fingerprint:"test-fingerprint"}),v7StoreDraftRecovery:()=>{events.push("backup");return backup},v7ClearDraftRecovery:()=>events.push("clear"),v7PersistDraftContext:()=>true,v7ReadPendingSave:()=>pending,v7WritePendingSave:op=>{pending=JSON.parse(JSON.stringify(op));return true},v7ClearPendingSave:()=>{pending=null;return true},v7RequestId:()=>"55555555-5555-4555-8555-555555555555",v7DraftStatus:x=>events.push(x),v7ObserveDraft:()=>{},userPlays:local,renderPlaybook:()=>{},
     v7SaveRecovery:()=>{events.push("backup");return backup},v7ClearRecovery:()=>events.push("clear"),v7DownloadRecovery:()=>events.push("download"),
     v7SaveNotice:x=>events.push(x),v7CloudStatus:x=>events.push(x),v7CloudRefreshPlays:async()=>{},
-    v7CloudApi:async(method,path,body)=>{calls.push({method,path,body});if(fail)throw new Error("offline");if(path==="/playbooks"&&method==="GET")return {playbooks:[]};if(path==="/playbooks")return {playbook:{id:"book",name:"My Playbook"}};return {play:{play_id:"id",revision:existing?4:1,committed_version:existing?(automatic?2:3):1}}}};
+    v7CloudApi:async(method,path,body)=>{calls.push({method,path,body});if(fail)throw new Error("offline");if(rejectStatus){const error=new Error("Rejected");error.status=rejectStatus;throw error}if(path==="/playbooks"&&method==="GET")return {playbooks:[]};if(path==="/playbooks")return {playbook:{id:"book",name:"My Playbook"}};return {play:{play_id:"id",revision:existing?4:1,committed_version:existing?(automatic?2:3):1}}}};
   const ok=await vm.runInNewContext(script.slice(saveStart,saveEnd)+"\nv7CloudSave("+asCopy+","+automatic+");",c,{timeout:1000});return {ok,events,local,calls,c,pending};
 };
 const fresh=await runSave();assert.equal(fresh.ok,true);assert.deepEqual(fresh.calls.map(x=>x.method+":"+x.path),["GET:/playbooks","POST:/playbooks","POST:/plays"]);assert.equal(fresh.events[0],"backup");assert.ok(fresh.events.some(x=>x.startsWith("Saved to Cloud:")));assert.ok(fresh.events.includes("clear"));
@@ -79,7 +79,11 @@ const full=await runSave({fail:true,backup:false});assert.ok(full.events.include
 const autosaved=await runSave({existing:true,automatic:true});assert.equal(autosaved.calls[0].body.commit,false);assert.equal(autosaved.c.v7Cloud.committedVersion,2);assert.ok(autosaved.events.includes("Draft saved"));assert.equal(changed.calls[0].body.commit,true);
 const copied=await runSave({existing:true,asCopy:true});assert.equal(copied.calls[0].body.sourcePlayId,"id");assert.equal(copied.calls[0].body.sourceVersionNumber,2);
 const resumedSave=await runSave({automatic:true,pending:offline.pending});assert.equal(resumedSave.ok,true);assert.equal(resumedSave.calls.at(-1).body.requestId,offline.pending.id);assert.deepEqual(resumedSave.calls.at(-1).body.content,offline.pending.snapshot.play);assert.equal(resumedSave.pending,null);
-console.log("Unified Save Play recovery, persistent request retry, draft autosave and version lineage tests passed.");
+const tooLarge=await runSave({existing:true,automatic:true,rejectStatus:413});
+assert.equal(tooLarge.ok,false);assert.equal(tooLarge.pending,null);assert.equal(tooLarge.c.v7Draft.rejectedFingerprint,"test-fingerprint");
+const suppressed=await runSave({existing:true,automatic:true,rejectedFingerprint:"test-fingerprint"});assert.equal(suppressed.calls.length,0);
+const explicitRetry=await runSave({existing:true,rejectedFingerprint:"test-fingerprint"});assert.equal(explicitRetry.ok,true);assert.equal(explicitRetry.c.v7Draft.rejectedFingerprint,null);
+console.log("Unified Save Play recovery, persistent request retry, draft autosave, permanent rejection suppression and version lineage tests passed.");
 
 
 // Play JSON is team-neutral; bind role slots to the recipient's own roster.

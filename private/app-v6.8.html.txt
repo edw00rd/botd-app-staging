@@ -2338,7 +2338,7 @@ async function importPlaybookFile(file){try{const data=JSON.parse(await file.tex
 
 /* V7 local-first cloud playbook UI: source JSON is only fetched by a paid coach. */
 const v7Cloud={books:[],plays:[],bookId:null,playId:null,revision:0,committedVersion:0,activeTitle:null,previewSource:null,loaded:false,busy:false,generation:0};
-const v7Draft={started:false,timer:0,baseline:null,lastSynced:null,lastCommitted:null,observed:null,recoveryId:null,conflict:false,retryAfter:0,commitRequested:false,historyPlayId:null};
+const v7Draft={started:false,timer:0,baseline:null,lastSynced:null,lastCommitted:null,observed:null,recoveryId:null,conflict:false,rejectedFingerprint:null,retryAfter:0,commitRequested:false,historyPlayId:null};
 const v7RecoveryPrefix=ACCOUNT_STORAGE_NAMESPACE+".recovery.play.";
 function v7SaveRecovery(play){try{localStorage.setItem(v7RecoveryPrefix+play.id,JSON.stringify(play));return true}catch(error){console.warn("Recovery storage failed",error);return false}}
 function v7ClearRecovery(play){try{localStorage.removeItem(v7RecoveryPrefix+play.id)}catch{}}
@@ -2373,7 +2373,7 @@ function v7PersistDraftContext(fingerprint){
   if(!v7Draft.started||v7DeviceMode!=="edit")return false;
   try{
     if(!v7Cloud.playId){localStorage.removeItem(v7DraftKey());return true}
-    localStorage.setItem(v7DraftKey(),JSON.stringify({id:v7Cloud.playId,revision:v7Cloud.revision,version:v7Cloud.committedVersion,title:v7Cloud.activeTitle,bookId:v7Cloud.bookId,kind:$("#v7CloudKind")?.value==="drill"?"drill":"play",fingerprint,synced:fingerprint===v7Draft.lastSynced,committed:fingerprint===v7Draft.lastCommitted,conflict:v7Draft.conflict,recoveryId:v7Draft.recoveryId}))
+    localStorage.setItem(v7DraftKey(),JSON.stringify({id:v7Cloud.playId,revision:v7Cloud.revision,version:v7Cloud.committedVersion,title:v7Cloud.activeTitle,bookId:v7Cloud.bookId,kind:$("#v7CloudKind")?.value==="drill"?"drill":"play",fingerprint,synced:fingerprint===v7Draft.lastSynced,committed:fingerprint===v7Draft.lastCommitted,conflict:v7Draft.conflict,rejected:v7Draft.rejectedFingerprint===fingerprint,recoveryId:v7Draft.recoveryId}))
     return true
   }catch(error){console.warn("Draft context storage failed",error);return false}
 }
@@ -2397,7 +2397,7 @@ function v7DraftMarkClean({synced=false,committed=false}={}){
   const current=v7DraftSnapshot();
   v7Draft.baseline=current.fingerprint;v7Draft.observed=current.fingerprint;
   v7Draft.lastSynced=synced?current.fingerprint:null;v7Draft.lastCommitted=committed?current.fingerprint:null;
-  v7Draft.conflict=false;v7Draft.retryAfter=0;
+  v7Draft.conflict=false;v7Draft.rejectedFingerprint=null;v7Draft.retryAfter=0;
   if(v7Draft.started)v7PersistDraftContext(current.fingerprint)
 }
 function v7ProtectWorkspace(force=false){
@@ -2433,7 +2433,7 @@ function v7ObserveDraft(){
       v7DraftStatus(local?(v7Cloud.playId?"Changes pending":"Unsaved · local backup"):"Local backup failed",local?"pending":"error",local?"Your current changes are backed up on this device.":"Local recovery storage is unavailable. Save or export your play.");
       v7PersistDraftContext(current.fingerprint)
     }
-    if(!v7Cloud.playId||v7Draft.conflict||v7Cloud.busy)return;
+    if(!v7Cloud.playId||v7Draft.conflict||v7Cloud.busy||v7Draft.rejectedFingerprint===current.fingerprint)return;
     clearTimeout(v7Draft.timer);
     v7Draft.timer=setTimeout(()=>{v7Draft.timer=0;v7CloudSave(false,true)},Math.max(2400,v7Draft.retryAfter-Date.now()))
   }catch(error){v7DraftStatus("Save warning","warning",error.message)}
@@ -2441,7 +2441,7 @@ function v7ObserveDraft(){
 function v7CloudResetActive(){
   clearTimeout(v7Draft.timer);v7Draft.timer=0;
   v7Cloud.generation++;v7Cloud.playId=null;v7Cloud.revision=0;v7Cloud.committedVersion=0;v7Cloud.activeTitle=null;v7Cloud.previewSource=null;
-  v7Draft.baseline=null;v7Draft.lastSynced=null;v7Draft.lastCommitted=null;v7Draft.observed=null;v7Draft.recoveryId=null;v7Draft.conflict=false;v7Draft.retryAfter=0;v7Draft.commitRequested=false;
+  v7Draft.baseline=null;v7Draft.lastSynced=null;v7Draft.lastCommitted=null;v7Draft.observed=null;v7Draft.recoveryId=null;v7Draft.conflict=false;v7Draft.rejectedFingerprint=null;v7Draft.retryAfter=0;v7Draft.commitRequested=false;
   if(v7Draft.started){try{if(v7DeviceMode==="edit")localStorage.removeItem(v7DraftKey())}catch{}v7DraftStatus("New workspace")}
 }
 function v7AttachDraft(play,kind,draftChanged=false){
@@ -2461,10 +2461,11 @@ function v7StartDraftEngine(){
       const current=v7DraftSnapshot(saved.title);
       if(current.fingerprint===saved.fingerprint){
         v7Cloud.playId=saved.id;v7Cloud.bookId=saved.bookId||null;v7Cloud.activeTitle=saved.title;v7Cloud.revision=saved.revision;v7Cloud.committedVersion=saved.version||1;
-        v7Draft.baseline=current.fingerprint;v7Draft.observed=current.fingerprint;v7Draft.lastSynced=saved.synced?current.fingerprint:null;v7Draft.lastCommitted=saved.committed?current.fingerprint:null;v7Draft.recoveryId=saved.recoveryId||null;v7Draft.conflict=saved.conflict===true;
+        v7Draft.baseline=current.fingerprint;v7Draft.observed=current.fingerprint;v7Draft.lastSynced=saved.synced?current.fingerprint:null;v7Draft.lastCommitted=saved.committed?current.fingerprint:null;v7Draft.recoveryId=saved.recoveryId||null;v7Draft.conflict=saved.conflict===true;v7Draft.rejectedFingerprint=saved.rejected===true?current.fingerprint:null;
         v7DraftStatus(v7Draft.conflict?"Sync conflict":saved.synced?(saved.committed?"Version "+v7Cloud.committedVersion+" saved":"Draft saved"):"Local draft recovered",v7Draft.conflict?"warning":saved.synced?"saved":"pending");
         v7PersistDraftContext(current.fingerprint);
-        if(!saved.synced&&!v7Draft.conflict)v7ObserveDraft()
+        if(saved.rejected===true)v7DraftStatus("Save rejected","error","Edit or explicitly retry the recovered draft.");
+        else if(!saved.synced&&!v7Draft.conflict)v7ObserveDraft()
       }else{$("#v7CloudKind").value=kind;v7DraftMarkClean();v7DraftStatus("Local workspace","warning","Local workspace could not be matched to a saved cloud draft. Use Open or Save As.")}
     }
   }catch(error){console.warn("Resume draft unavailable",error)}
@@ -2660,6 +2661,7 @@ async function v7CloudSave(asCopy,automatic=false){
     const name=create?prompt("Name this play or drill:",defaultName):v7Cloud.activeTitle;
     if(!name?.trim())return false;
     const snapshot=v7DraftSnapshot(name.trim());
+    if(automatic&&snapshot.fingerprint===v7Draft.rejectedFingerprint)return false;
     if(automatic&&snapshot.fingerprint===v7Draft.lastSynced)return true;
     const activeId=v7Cloud.playId;
     const source=v7Cloud.previewSource?{sourceVersionId:v7Cloud.previewSource}:asCopy&&activeId?{sourcePlayId:activeId,sourceVersionNumber:v7Cloud.committedVersion}:{};
@@ -2699,7 +2701,7 @@ async function v7CloudSave(asCopy,automatic=false){
       v7Cloud.playId=result.play.play_id;v7Cloud.revision=result.play.revision;v7Cloud.committedVersion=result.play.committed_version;v7Cloud.activeTitle=name;if(create)v7Cloud.bookId=op.bookId;v7Cloud.previewSource=null;
       v7Draft.lastSynced=snapshot.fingerprint;v7Draft.baseline=snapshot.fingerprint;
       if(!op.automatic)v7Draft.lastCommitted=snapshot.fingerprint;
-      v7Draft.conflict=false;v7Draft.retryAfter=0;
+      v7Draft.conflict=false;v7Draft.rejectedFingerprint=null;v7Draft.retryAfter=0;
       const current=v7DraftSnapshot();
       if(!v7PersistDraftContext(current.fingerprint))throw new Error("Cloud accepted the save but the local receipt is retained until workspace storage is available.");
       if(current.fingerprint===snapshot.fingerprint)v7ClearDraftRecovery();
@@ -2723,7 +2725,7 @@ async function v7CloudSave(asCopy,automatic=false){
         if(v7SaveRecovery(play)&&v7StoreDraftRecovery(v7DraftSnapshot(),true)){v7ClearPendingSave();v7Draft.conflict=true}
         else v7Draft.retryAfter=Date.now()+15000;
         v7DraftStatus("Sync conflict","warning","Cloud draft changed elsewhere. Your local changes are retained; use Save As or reopen the cloud draft.");
-      }else if([400,413].includes(error.status)&&backedUp){v7ClearPendingSave();v7Draft.retryAfter=Date.now()+15000;v7DraftStatus("Save rejected","error",error.message)}
+      }else if([400,413].includes(error.status)&&backedUp){v7ClearPendingSave();v7Draft.rejectedFingerprint=snapshot.fingerprint;v7Draft.retryAfter=Date.now()+15000;v7DraftStatus("Save rejected","error",error.message)}
       else{v7Draft.retryAfter=Date.now()+15000;v7DraftStatus("Saved locally only","warning","Save queued for retry: "+error.message)}
       v7PersistDraftContext(v7DraftSnapshot().fingerprint)
     }

@@ -2013,16 +2013,22 @@ async function readJson(request) {
   }
 }
 
-async function readLimitedText(request, maxBytes) {
+async function readLimitedText(request, maxBytes, tooLarge=()=>new AppError(413,"request_too_large","The request body is too large.")) {
   const contentLength = Number(request.headers.get("Content-Length") || 0);
-  if (contentLength > maxBytes) {
-    throw new AppError(413, "request_too_large", "The request body is too large.");
-  }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
-    throw new AppError(413, "request_too_large", "The request body is too large.");
-  }
-  return text;
+  if (contentLength > maxBytes) throw tooLarge();
+  if (!request.body) return "";
+  const reader=request.body.getReader(),decoder=new TextDecoder();
+  let size=0,text="";
+  try {
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>maxBytes){void reader.cancel().catch(()=>{});throw tooLarge()}
+      text+=decoder.decode(value,{stream:true});
+    }
+    return text+decoder.decode();
+  } finally {reader.releaseLock()}
 }
 
 async function readResponseData(response) {
@@ -2263,14 +2269,7 @@ function uuid(value, AppError) {
   return value.toLowerCase();
 }
 async function cloudBody(request, AppError) {
-  const length = Number(request.headers.get("Content-Length") || 0);
-  if (length > CLOUD_BODY_LIMIT) {
-    throw new AppError(413, "play_too_large", "Cloud saves must be smaller than 300 KB.");
-  }
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).length > CLOUD_BODY_LIMIT) {
-    throw new AppError(413, "play_too_large", "Cloud saves must be smaller than 300 KB.");
-  }
+  const raw=await readLimitedText(request,CLOUD_BODY_LIMIT,()=>new AppError(413,"play_too_large","Cloud saves must be smaller than 300 KB."));
   let data;
   try { data = JSON.parse(raw); } catch {
     throw new AppError(400, "invalid_json", "The request must contain valid JSON.");
@@ -2314,6 +2313,9 @@ async function cloudDb(env, token, tablePath, options, deps) {
   try { data = await response.json(); } catch { data = null; }
   if (!response.ok) {
     // Terminal deletion and stale-destination conflicts must not loop in the offline journal.
+    if (data?.code === "22023" && data?.message === "Request ID already used with different content") {
+      throw new deps.AppError(409,"revision_conflict","A queued save conflicts with an earlier request. Your local recovery copy is retained.");
+    }
     if (data?.code === "55000" || (data?.code === "42501" && ["Destination unavailable","Source unavailable","Source version unavailable","playbook not found or not writable"].includes(data?.message))) {
       throw new deps.AppError(409,"revision_conflict","The saved item or its destination is no longer available. Your local recovery copy is retained.");
     }
@@ -2368,7 +2370,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
     if (request.method === "GET") {
       const rows = await query("botd_playbooks", {
         select: "id,name,description,revision,updated_at,created_at",
-        archived_at: "is.null", order: "updated_at.desc", limit: "100",
+        owner_id: "eq."+session.user.id, archived_at: "is.null", order: "updated_at.desc", limit: "100",
       });
       return reply({ ok: true, playbooks: rows });
     }
@@ -2388,7 +2390,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
 
   if (path === "/api/cloud/teams" && request.method === "GET") {
     const rows = await query("botd_teams", {
-      select: "id,name,updated_at", order: "updated_at.desc", limit: "100",
+      select: "id,name,updated_at", owner_id:"eq."+session.user.id, order: "updated_at.desc", limit: "100",
     });
     return reply({ ok: true, teams: rows });
   }
@@ -2482,7 +2484,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   const versionList=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/versions$/i);
   if(versionList&&request.method==="GET"){
     const playId=uuid(versionList[1],deps.AppError);
-    const ownerPlay=await query("botd_plays",{select:"id,committed_version,revision",id:`eq.${playId}`,archived_at:"is.null",limit:"1"});
+    const ownerPlay=await query("botd_plays",{select:"id,committed_version,revision",id:`eq.${playId}`,owner_id:"eq."+session.user.id,archived_at:"is.null",limit:"1"});
     if(!ownerPlay?.length)throw new deps.AppError(404,"play_not_found","Play not found.");
     const rawOffset=Number(new URL(request.url).searchParams.get("offset")||0);
     if(!Number.isSafeInteger(rawOffset)||rawOffset<0||rawOffset>100000)throw new deps.AppError(400,"invalid_offset","Invalid history page.");
@@ -2493,7 +2495,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
   const versionMatch=path.match(/^\/api\/cloud\/plays\/([0-9a-f-]{36})\/versions\/([0-9a-f-]{36})(?:\/(restore|fork))?$/i);
   if(versionMatch){
     const playId=uuid(versionMatch[1],deps.AppError),versionId=uuid(versionMatch[2],deps.AppError),action=versionMatch[3];
-    const activePlay=await query("botd_plays",{select:"id",id:"eq."+playId,archived_at:"is.null",limit:"1"});
+    const activePlay=await query("botd_plays",{select:"id",id:"eq."+playId,owner_id:"eq."+session.user.id,archived_at:"is.null",limit:"1"});
     if(!activePlay?.length)throw new deps.AppError(404,"play_not_found","Play not found.");
     const versions=await query("botd_play_versions",{select:"id,play_id,version_number,title,kind,created_at,content,content_sha256",id:`eq.${versionId}`,play_id:`eq.${playId}`,limit:"1"});
     if(!versions?.length)throw new deps.AppError(404,"version_not_found","Version not found.");
@@ -2521,7 +2523,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
     if (request.method === "GET") {
       const rows = await query("botd_plays", {
         select: "id,title,kind,content,revision,committed_version,updated_at",
-        id: `eq.${playId}`, archived_at: "is.null", limit: "1",
+        id: `eq.${playId}`, owner_id:"eq."+session.user.id, archived_at: "is.null", limit: "1",
       });
       if (!rows?.length) throw new deps.AppError(404, "play_not_found", "Play not found.");
       const play=rows[0];
@@ -2538,7 +2540,7 @@ async function handleCloudPlaybooks(request, env, path, deps) {
         throw new deps.AppError(400, "invalid_revision", "A valid expected revision is required.");
       }
       let kind=body.kind==="drill"?"drill":body.kind==="play"?"play":null;
-      if(!kind){const current=await query("botd_plays",{select:"kind",id:`eq.${playId}`,limit:"1"});if(!current?.length)throw new deps.AppError(404,"play_not_found","Play not found.");kind=current[0].kind==="drill"?"drill":"play"}
+      if(!kind){const current=await query("botd_plays",{select:"kind",id:`eq.${playId}`,owner_id:"eq."+session.user.id,archived_at:"is.null",limit:"1"});if(!current?.length)throw new deps.AppError(404,"play_not_found","Play not found.");kind=current[0].kind==="drill"?"drill":"play"}
       const name=title(body.title,deps.AppError),payload=content(body.content,deps.AppError);
       const rows = body.requestId===undefined?await rpc("botd_save_play_draft", {
         p_play_id: playId, p_expected_revision: revision,p_title:name,p_kind:kind,p_content:payload,p_commit:body.commit!==false,

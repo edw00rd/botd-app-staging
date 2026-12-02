@@ -6,18 +6,18 @@ import { pathToFileURL } from "node:url";
 const root=path.resolve(path.dirname(new URL(import.meta.url).pathname),"..");
 const source=fs.readFileSync(path.join(root,"src/worker.js"),"utf8")
   .replace(/^import APP_HTML from .*?;\s*/, 'const APP_HTML="<body>__BOTD_ACCOUNT_ID__</body>";\n')
-  + "\nexport {handleCloudPlaybooks};\n";
+  + "\nexport {handleCloudPlaybooks,readLimitedText};\n";
 const temp=path.join(root,`.cloud-smoke-${process.pid}.mjs`);
 fs.writeFileSync(temp,source);
 let originalFetch=globalThis.fetch;
 try {
-  const {handleCloudPlaybooks}=await import(pathToFileURL(temp).href);
+  const {handleCloudPlaybooks,readLimitedText}=await import(pathToFileURL(temp).href);
   class TestError extends Error { constructor(status,code,message){super(message);this.status=status;this.code=code;} }
   const uid="11111111-1111-4111-8111-111111111111";
   const bookId="33333333-3333-4333-8333-333333333333";
   const playId="44444444-4444-4444-8444-444444444444";
   const versionId="55555555-5555-4555-8555-555555555555";
-  let subscribed=true,stale=false,deletedReplay=false;
+  let subscribed=true,stale=false,deletedReplay=false,mismatchReplay=false;
   const calls=[];
   globalThis.fetch=async (url,init={})=>{
     const u=new URL(url),name=u.pathname.split("/").pop();
@@ -35,7 +35,7 @@ try {
     if(name==="botd_save_play_draft")return Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:JSON.parse(init.body).p_commit?2:1}]);
     if(name==="botd_play_versions")return Response.json([{id:versionId,play_id:playId,version_number:1,title:"Forecheck",kind:"play",created_at:"2026-11-30T00:00:00Z",content:{name:"Forecheck",timeline:{movements:[]}}}]);
     if(name==="botd_play_sources")return Response.json([]);
-    if(name==="botd_save_play_once")return deletedReplay?Response.json({code:"55000",message:"Saved play has been deleted or moved to Recently Deleted"},{status:400}):Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:1}]);
+    if(name==="botd_save_play_once")return mismatchReplay?Response.json({code:"22023",message:"Request ID already used with different content"},{status:400}):deletedReplay?Response.json({code:"55000",message:"Saved play has been deleted or moved to Recently Deleted"},{status:400}):Response.json(stale?[]:[{play_id:playId,revision:2,committed_version:1}]);
     if(name==="botd_set_play_archived")return Response.json(stale?[]:[{play_id:playId,revision:4,committed_version:2,archived_at:JSON.parse(init.body).p_archive?"2026-12-01T00:00:00Z":null}]);
     if(name==="botd_set_playbook_archived")return Response.json(stale?[]:[{playbook_id:bookId,revision:2,archived_at:JSON.parse(init.body).p_archive?"2026-12-01T00:00:00Z":null}]);
     if(name==="botd_delete_trash")return Response.json(stale?0:1);
@@ -110,6 +110,9 @@ try {
   deletedReplay=true;
   await rejection(()=>call("POST","/api/cloud/plays",{playbookId:bookId,title:"Retry",kind:"drill",content:{name:"Retry"},requestId}),409,"revision_conflict");
   deletedReplay=false;
+  mismatchReplay=true;
+  await rejection(()=>call("POST","/api/cloud/plays",{playbookId:bookId,title:"Retry",kind:"drill",content:{name:"Different"},requestId}),409,"revision_conflict");
+  mismatchReplay=false;
   const archive=await call("POST",`/api/cloud/plays/${playId}/archive`,{expectedRevision:3});assert.equal(archive.status,200);assert.equal(calls.at(-1).body.p_archive,true);
   const unarchive=await call("POST",`/api/cloud/plays/${playId}/unarchive`,{expectedRevision:4});assert.equal(unarchive.status,200);assert.equal(calls.at(-1).body.p_archive,false);
   const profile=await call("GET","/api/cloud/team-profile");assert.equal((await profile.json()).profile.revision,1);assert.ok(calls.at(-1).params.includes(uid));
@@ -125,7 +128,19 @@ try {
   await rejection(()=>call("POST","/api/cloud/plays",{playbookId:bookId,title:"X",content:{big:"x".repeat(270000)}}),413,"play_too_large");
   await rejection(()=>call("POST","/api/cloud/plays",{playbookId:"invalid",title:"X",content:{}}),400,"invalid_id");
   await rejection(()=>call("GET","/api/cloud/not-a-route"),404,"not_found");
-  console.log("Cloud playbook API tests passed: paid-only, owner JWT, metadata, CRUD, revisions, limits.");
+  // Stream limits use actual bytes, not Content-Length or decoded character count.
+  const enc=new TextEncoder(),bytes=enc.encode("a🏒z");
+  const streamRequest=(parts,headers={})=>new Request("https://staging.botdhockey.com/api/test",{method:"POST",duplex:"half",headers,body:new ReadableStream({start(c){for(const part of parts)c.enqueue(part);c.close()}})});
+  assert.equal(await readLimitedText(streamRequest([bytes.slice(0,3),bytes.slice(3)]),bytes.length),"a🏒z");
+  await assert.rejects(()=>readLimitedText(streamRequest([bytes]),bytes.length-1),error=>error.status===413&&error.code==="request_too_large");
+  await assert.rejects(()=>readLimitedText(streamRequest([enc.encode("x")],{"Content-Length":"999"}),10),error=>error.status===413);
+  const oversize=streamRequest([enc.encode("x".repeat(160000)),enc.encode("x".repeat(160000))]);
+  const before=calls.length;
+  await rejection(()=>handleCloudPlaybooks(oversize,env,"/api/cloud/plays",deps),413,"play_too_large");
+  assert.equal(calls.length,before);
+  const ownerQueries=calls.filter(c=>c.method==="GET"&&["/rest/v1/botd_plays","/rest/v1/botd_playbooks","/rest/v1/botd_teams"].includes(c.path));
+  assert.ok(ownerQueries.length>0&&ownerQueries.every(c=>new URLSearchParams(c.params).get("owner_id")==="eq."+uid),"Owner predicates must accompany RLS");
+  console.log("Cloud playbook API tests passed: paid-only, owner JWT, metadata, CRUD, revisions, limits, bounded streaming and conflicting receipt.");
 } finally {
   globalThis.fetch=originalFetch;
   fs.rmSync(temp,{force:true});
