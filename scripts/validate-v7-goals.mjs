@@ -1552,8 +1552,9 @@ assert.ok(app.includes('dialog .dialog-head'),"Modal headings must be draggable"
 }
 /* V7.1 visible UI version and shared team/player palette logic. */
 {
- assert.ok(app.includes('id="v7VisibleVersion">V7.1.36 Preview · staging</span>'));
- assert.ok(app.includes('const V7_UI_VERSION="7.1.36"'));
+ const uiVersion=app.match(/const V7_UI_VERSION="(7\.\d+\.\d+)"/)?.[1];
+assert.ok(uiVersion,"Declared staging UI version missing");
+ assert.ok(app.includes(`id="v7VisibleVersion">V${uiVersion} Preview · staging</span>`));
  assert.ok(app.includes('if(target?.type==="team")return v7OpenTeamColorDialog(target.id)'));
  assert.ok(app.includes('function v7OpenTeamColorDialog(teamId)'));
  assert.ok(app.includes('const teamMode=d.targetType==="team"'));
