@@ -220,3 +220,18 @@ assert.ok(app.includes('document.body.dataset.botdEmbedded="true"'));
 assert.ok(app.includes('--timeline-h:0px;--toolbar-h:60px'));
 assert.ok(app.includes('--toolbar-h:96px'));
 console.log("AT-005 staging footer and phone toolbar layout contracts passed.");
+
+ // Workspace recovery is not a saved play and may not enter bulk library import/export.
+ {
+   const start=script.indexOf("function v739RecoveryOnly("),end=script.indexOf("function v7SaveRecovery(",start);
+   assert.ok(start>=0&&end>start);
+   const isRecovery=new Function(script.slice(start,end)+";return v739RecoveryOnly;")();
+   for(const item of [{id:"draft_old",name:"Named backup"},{id:"userplay_old",name:"Untitled workspace"},{id:"userplay_2",name:"Editing session recovery"},{id:"x",name:"Recovered workspace"},{id:"x",name:""},{id:"x",name:"Pass drill",recoveryOnly:true}])assert.equal(isRecovery(item),true);
+   assert.equal(isRecovery({id:"userplay_named",name:"Ricky Bobbys Drill"}),false);
+   assert.ok(script.includes('details.id="v739RecoveryDetails"'));
+   assert.ok(script.includes('if(v739RecoveryOnly(play))continue;'));
+   assert.ok(script.includes('plays:userPlays.filter(play=>!v739RecoveryOnly(play)).map('));
+   assert.ok(script.includes('if(!v7ClearRecovery(play))'));
+   assert.ok(script.includes('Enter a meaningful name before saving this play or drill.'));
+   console.log("Recovery isolation, meaningful naming and discard safeguards passed.");
+ }
