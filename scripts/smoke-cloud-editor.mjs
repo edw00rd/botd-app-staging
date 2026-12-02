@@ -259,3 +259,13 @@ console.log("AT-005 staging footer and phone toolbar layout contracts passed.");
    assert.ok(script.includes('workspace:v740WorkspaceIdentity()'));
    console.log("Playbook option/route summaries and workspace identity passed.");
  }
+
+{
+  assert.ok(app.includes('id="savePlayTopBtn">Save</button>'));
+  assert.ok(app.includes('id="v7CloudSave">Save</button>'));
+  assert.ok(app.includes('<label for="v7CloudKind">Content type (Play or Drill)</label>'));
+  assert.ok(app.includes('<option value="play">Play</option><option value="drill">Drill</option>'));
+  const shell=fs.readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
+  assert.ok(shell.includes('id="shellSaveButton" class="btn small" type="button" disabled><span class="full-label">Save</span>'));
+  console.log("Generic save labels and explicit content type passed.");
+}
