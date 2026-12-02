@@ -67,9 +67,9 @@ const saveStart=script.indexOf("async function v7CloudSave(asCopy,automatic=fals
 const saveEnd=script.indexOf("\nasync function v7CloudOpenPlay",saveStart);
 assert.ok(saveStart>=0&&saveEnd>saveStart);
 assert.ok(script.includes("function saveCurrentPlay(){return v7CloudSave(false)}"));
-const runSave=async({fail=false,backup=true,existing=false,automatic=false,asCopy=false,pending=null}={})=>{
+const runSave=async({fail=false,backup=true,existing=false,automatic=false,asCopy=false,pending=null,detached=false}={})=>{
   const events=[],local=[],calls=[];
-  const c={v7DeviceMode:"edit",v7Draft:{conflict:false,lastSynced:null,lastCommitted:null,timer:0},clearTimeout:()=>{},setTimeout:()=>{},v7Cloud:{books:[],bookId:existing?"book":null,playId:existing?"id":null,revision:existing?3:0,committedVersion:existing?2:0,activeTitle:existing?"Drill":null,generation:0,busy:false},
+  const c={v7DeviceMode:"edit",v7Draft:{conflict:false,lastSynced:null,lastCommitted:null,timer:0},clearTimeout:()=>{},setTimeout:()=>{},v7Cloud:{books:[],bookId:existing?"book":null,playId:existing?"id":null,revision:existing?3:0,committedVersion:existing?2:0,activeTitle:existing?"Drill":null,generation:0,busy:false,detachedAssociation:detached?{title:"Ricky Bobbys Drill"}:null},
     $:()=>({value:"drill"}),prompt:()=>"Test Drill",snapshotPlay:name=>({id:"local",name}),v7DraftSnapshot:name=>({play:{id:"local",name:name||"Test Drill"},kind:"drill",fingerprint:"test-fingerprint"}),v7StoreDraftRecovery:()=>{events.push("backup");return backup},v7ClearDraftRecovery:()=>events.push("clear"),v7PersistDraftContext:()=>true,v7ReadPendingSave:()=>pending,v7WritePendingSave:op=>{pending=JSON.parse(JSON.stringify(op));return true},v7ClearPendingSave:()=>{pending=null;return true},v7RequestId:()=>"55555555-5555-4555-8555-555555555555",v7DraftStatus:x=>events.push(x),v7ObserveDraft:()=>{},userPlays:local,renderPlaybook:()=>{},
     v7SaveRecovery:()=>{events.push("backup");return backup},v7ClearRecovery:()=>events.push("clear"),v7DownloadRecovery:()=>events.push("download"),
     v7SaveNotice:x=>events.push(x),v7CloudStatus:x=>events.push(x),v7CloudRefreshPlays:async()=>{},
@@ -268,4 +268,29 @@ console.log("AT-005 staging footer and phone toolbar layout contracts passed.");
   const shell=fs.readFileSync(new URL("../public/index.html",import.meta.url),"utf8");
   assert.ok(shell.includes('id="shellSaveButton" class="btn small" type="button" disabled><span class="full-label">Save</span>'));
   console.log("Generic save labels and explicit content type passed.");
+}
+
+{
+  const detachedSave=await runSave({detached:true});
+  assert.equal(detachedSave.ok,false);assert.equal(detachedSave.calls.length,0);
+  const detachedCopy=await runSave({detached:true,asCopy:true});
+  assert.equal(detachedCopy.ok,true);assert.equal(detachedCopy.calls.at(-1).method,"POST");
+  const saved={...association,title:"Ricky Bobbys Drill",version:2,revision:2,synced:true,committed:true};
+  const restart=(atomic,record,mode="edit")=>{
+    const c={...resumeContext,v7Cloud:{},v7Draft:{},v7DeviceMode:mode,localStorage:{getItem:()=>JSON.stringify(saved)},v742RestoredAssociation:atomic?record:undefined,v7DraftMarkClean:()=>{},v7DraftSnapshot:()=>({fingerprint:"normalized-differently"}),v7PersistDraftContext:()=>true,v7ObserveDraft:()=>{}};
+    vm.runInNewContext(script.slice(draftStart,draftEnd)+"\nv7StartDraftEngine();",c,{timeout:1000});return c;
+  };
+  const restored=restart(true,saved);
+  assert.equal(restored.v7Cloud.playId,saved.id);assert.equal(restored.v7Cloud.activeTitle,"Ricky Bobbys Drill");assert.equal(restored.v7Cloud.committedVersion,2);
+  assert.equal(restored.v7Draft.lastSynced,"normalized-differently");
+  assert.equal(restart(true,saved,"view").v7Cloud.playId,saved.id);
+  const legacy=restart(false,null);
+  assert.equal(legacy.v7Cloud.playId,undefined);assert.equal(legacy.v7Cloud.detachedAssociation.id,saved.id);assert.match(legacy.v7Cloud.displayContext.meta,/Reopen to reconnect/);
+  assert.equal(restart(true,{...saved,detached:true}).v7Cloud.playId,undefined);
+  assert.equal(restart(true,null).v7Cloud.playId,undefined);
+  const ps=script.indexOf("function v7PersistDraftContext("),pe=script.indexOf("function v7StoreDraftRecovery(",ps);
+  const data=new Map();const persist={v7Draft:{started:true,lastSynced:"f",lastCommitted:"f"},v7DeviceMode:"edit",v7Cloud:{playId:saved.id,revision:2,committedVersion:2,activeTitle:saved.title},state:{board:"ricky"},SESSION_KEY:"session",v7DraftKey:()=>"legacy",$:()=>({value:"drill"}),localStorage:{setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},console};
+  vm.runInNewContext(script.slice(ps,pe)+"\nv7PersistDraftContext('f');",persist,{timeout:1000});
+  const stored=JSON.parse(data.get("session"));assert.equal(stored.board,"ricky");assert.equal(stored.__botdWorkspace.id,saved.id);assert.equal(stored.__botdWorkspace.version,2);
+  console.log("Atomic workspace identity restoration, legacy mismatch protection and explicit copy tests passed.");
 }
