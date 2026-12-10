@@ -90,7 +90,7 @@ resolveFetch({ok:true,json:async()=>({ok:true,play:{revision:8}})});
 await assert.rejects(inflight,e=>e.code==="checkpoint_paused");checks++;
 assert.equal(JSON.parse(x.records.get("pending")).id,"same-request-id");checks++;
 // Extract the actual shell teardown gate, not a simulated replacement.
-const gate=extract(shell,"function checkpointEditor()","document.getElementById(\"checkpointRetry\").addEventListener");
+const gate=extract(shell,"function checkpointEditor()","// Browsers may suppress unload prompts");
 function shellFixture(ok){
     const frame={style:{},contentWindow:{BOTDCheckpointWorkspace:id=>{assert.equal(id,account);return {ok}}},hasAttribute:()=>true,removeAttribute:()=>{frame.removed=true}};
     const node=()=>({classList:{toggle:()=>{}},textContent:""});
