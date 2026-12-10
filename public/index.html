@@ -1016,6 +1016,12 @@ Proprietary software. No source-code license is granted.
     });
 
     elements.forgotButton.addEventListener("click", () => {
+      // Review clients use the common recovery page; existing deployments
+      // retain the original link flow until coordinated rollout.
+      if (account?.mfaEnabled === true) {
+        location.assign("/account-recovery");
+        return;
+      }
       elements.forgotEmail.value = elements.signinEmail.value;
       elements.forgotDialog.showModal();
     });
