@@ -1147,7 +1147,7 @@ async function serveAssetAt(request, env, assetPath, options = {}) {
 
   if (options.cache === "immutable") {
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
-  } else if (assetPath === "/index.html") {
+  } else if (options.cache === "no-store" || assetPath === "/index.html") {
     headers.set("Cache-Control", "private, no-store, max-age=0");
     headers.set("Pragma", "no-cache");
   } else {
