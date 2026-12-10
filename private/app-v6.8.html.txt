@@ -1304,6 +1304,9 @@ const BOTD_DEVICE_CATEGORY="computer";
 let v7DeviceCategory=BOTD_DEVICE_CATEGORY;
 if(typeof window!=="undefined"&&window.parent!==window&&typeof document!=="undefined"&&document.body)document.body.dataset.botdEmbedded="true";
 let v7DeviceMode=BOTD_DEVICE_MODE;
+// Fence asynchronous cloud responses across authorization transitions.
+let v7AuthorityEpoch=0;
+let v7CheckpointPending=false;
 if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(BOTD_ACCOUNT_ID))throw new Error("A valid B.O.T.D. account context is required.");
 const ACCOUNT_STORAGE_NAMESPACE=`botdHockeyCoachingAid.user.${BOTD_ACCOUNT_ID.toLowerCase()}`;
 const SESSION_KEY=`${ACCOUNT_STORAGE_NAMESPACE}.session.v6_8`;
@@ -2366,8 +2369,8 @@ function v7WritePendingSave(op){try{localStorage.setItem(v7PendingSaveKey(),JSON
 function v7ClearPendingSave(){try{localStorage.removeItem(v7PendingSaveKey());return true}catch{return false}}
 function v7RequestId(){return crypto.randomUUID()}
 
-function v7PersistDraftContext(fingerprint){
-  if(!v7Draft.started||v7DeviceMode!=="edit")return false;
+function v7PersistDraftContext(fingerprint,checkpoint=false){
+  if(!v7Draft.started||(v7DeviceMode!=="edit"&&!checkpoint))return false;
   try{
     const kind=$("#v7CloudKind")?.value==="drill"?"drill":"play";
     const association=v7Cloud.playId?{id:v7Cloud.playId,revision:v7Cloud.revision,version:v7Cloud.committedVersion,title:v7Cloud.activeTitle,bookId:v7Cloud.bookId,kind,fingerprint,synced:fingerprint===v7Draft.lastSynced,committed:fingerprint===v7Draft.lastCommitted,conflict:v7Draft.conflict,recoveryId:v7Draft.recoveryId}:v7Cloud.detachedAssociation?{...v7Cloud.detachedAssociation,detached:true}:v7Cloud.displayContext?{displayContext:v7Cloud.displayContext,previewSource:v7Cloud.previewSource,kind}:null;
@@ -2489,6 +2492,12 @@ function v7StartDraftEngine(){
 }
 
 async function v7CloudApi(method,path,payload){
+  // No new cloud requests after an explicit authority loss. A response
+  // already in flight may have committed; retain its journal for replay.
+  const epoch=v7AuthorityEpoch;
+  const paused=()=>Object.assign(new Error("Authentication or device authorization changed. Local work is retained."),{status:403,code:"checkpoint_paused"});
+  if(v7CheckpointPending||v7DeviceMode==="blocked")throw paused();
+  if(method!=="GET"&&v7DeviceMode!=="edit")throw paused();
   const response=await fetch("/api/cloud"+path,{
     method,credentials:"same-origin",
     headers:{"X-BOTD-Account":BOTD_ACCOUNT_ID,...(payload===undefined?{}:{"Content-Type":"application/json"})},
@@ -2496,11 +2505,12 @@ async function v7CloudApi(method,path,payload){
   });
   let data=null;
   try{data=await response.json()}catch{}
+  if(epoch!==v7AuthorityEpoch)throw paused();
   if(!response.ok||!data?.ok){
     const error=new Error(data?.message||"Cloud library request failed.");
     error.status=response.status;
     error.code=data?.error||"cloud_error";
-    if(["device_session_blocked","editing_session_required","account_context_mismatch"].includes(error.code)){v7SetDeviceMode(error.code==="editing_session_required"?"view":"blocked");if(window.parent!==window)window.parent.postMessage({source:"botd-editor",type:"device-conflict"},location.origin)}
+    if(["device_session_blocked","editing_session_required","account_context_mismatch","mfa_required","authentication_required"].includes(error.code)){v7SetDeviceMode(error.code==="editing_session_required"?"view":"blocked");if(window.parent!==window)window.parent.postMessage({source:"botd-editor",type:"device-conflict"},location.origin)}
     throw error;
   }
   return data;
@@ -2738,6 +2748,9 @@ async function v7CloudSave(asCopy,automatic=false){
     }else if(v7Cloud.loaded){try{await v7CloudRefreshPlays()}catch{}}
     return true;
   }catch(error){
+    // An interrupted request may already have committed. Keep the exact
+    // request ID and checkpoint, and let the authorized session reconcile.
+    if(error.code==="checkpoint_paused")return false;
     if(generation===v7Cloud.generation){
       if(error.code==="revision_conflict"){
         if(v7SaveRecovery(play)&&v7StoreDraftRecovery(v7DraftSnapshot(),true)){v7ClearPendingSave();v7Draft.conflict=true}
@@ -12735,19 +12748,65 @@ function v729InstallTrim(){
 }
 v729InstallTrim();
 
+/**
+ * Capture the current editable board, roster and workspace association using
+ * the existing account-scoped storage format. Never call saveSession here:
+ * that routine schedules cloud writes. Do not clear or replace the outbox.
+ * If any write fails, keep the editor frozen in memory for a retry.
+ */
+function v7CheckpointWorkspace(accountId){
+  if(accountId!==BOTD_ACCOUNT_ID)return {ok:false,reason:"account_mismatch"};
+  if(v7DeviceMode!=="edit"&&!v7CheckpointPending)return {ok:true,skipped:true};
+  v7CheckpointPending=true;
+  v7AuthorityEpoch++;
+  clearTimeout(v7Draft.timer);v7Draft.timer=0;
+  clearTimeout(v7TeamProfile.timer);v7TeamProfile.timer=0;
+  v7DeviceMode="blocked";
+  document.body.dataset.botdDeviceMode="blocked";
+  try{stopPlayback()}catch{}
+  try{
+    if(!v7Draft.started)throw new Error("Workspace has not initialized.");
+    const current=v7DraftSnapshot();
+    const safe=v7Cloud.playId?v7Draft.lastSynced:v7Draft.baseline;
+    // Keep an independent recovery copy when the current board is dirty.
+    const backupOk=current.fingerprint===safe||v7StoreDraftRecovery(current);
+    const contextOk=v7PersistDraftContext(current.fingerprint,true);
+    localStorage.setItem(PLAYBOOK_KEY,JSON.stringify({
+      name:state.playbookName,logo:state.playbookLogo,plays:userPlays
+    }));
+    if(!backupOk||!contextOk)throw new Error("Local checkpoint could not be confirmed.");
+    v7CheckpointPending=false;
+    v7DraftStatus("Saved locally — access paused","warning","Workspace preserved on this device. Cloud synchronization requires authorized editing.");
+    return {ok:true};
+  }catch(error){
+    v7DraftStatus("Local backup failed","error","Workspace is frozen in memory. Keep this tab open and retry local backup.");
+    return {ok:false,reason:"local_storage"};
+  }
+}
+
+// Same-origin synchronous handoff is intentional: postMessage/unload events
+// cannot acknowledge local persistence before the parent removes this frame.
+// The account check prevents accidentally checkpointing a different frame.
+// Actual authorization remains server-enforced, not a browser trust boundary.
+window.BOTDCheckpointWorkspace=v7CheckpointWorkspace;
+
 // Viewer mode is a UI convenience; Supabase RLS is the authoritative write gate.
 function v7SetDeviceMode(mode){
   if(!["edit","view","blocked"].includes(mode))return;
   if(v7DeviceCategory==="phone"&&mode==="edit")mode="view";
   document.body.dataset.botdDeviceCategory=v7DeviceCategory;
-  const previous=v7DeviceMode;v7DeviceMode=mode;
-  if(previous==="edit"&&mode!=="edit"){
-    clearTimeout(v7Draft.timer);v7Draft.timer=0;
-    try{const recovery=snapshotPlay("Editing session recovery");if(v7SaveRecovery(recovery)){if(!userPlays.some(p=>p.id===recovery.id))userPlays.push(recovery)}saveSession()}catch(error){console.warn("Session recovery",error)}
-    try{stopPlayback()}catch{}
+  const previous=v7DeviceMode;
+  if((previous==="edit"&&mode!=="edit")||v7CheckpointPending){
+    const result=v7CheckpointWorkspace(BOTD_ACCOUNT_ID);
+    if(!result.ok){
+      mode="blocked";
+      if(window.parent!==window)window.parent.postMessage({source:"botd-editor",type:"checkpoint-failed"},location.origin);
+    }
   }
+  if(previous!==mode)v7AuthorityEpoch++;
+  v7DeviceMode=mode;
   document.body.dataset.botdDeviceMode=mode;
-  const banner=document.getElementById("v7DeviceNotice");if(banner){banner.hidden=mode==="edit";banner.textContent=mode==="blocked"?"Session ended — transfer your session to continue.":v7DeviceCategory==="phone"?"Phone · Playback only":"View mode · editing is active on another device."}
+  const banner=document.getElementById("v7DeviceNotice");if(banner){banner.hidden=mode==="edit";banner.textContent=v7CheckpointPending?"Local backup failed — keep this tab open and retry backup.":mode==="blocked"?"Session ended — transfer your session to continue.":v7DeviceCategory==="phone"?"Phone · Playback only":"View mode · editing is active on another device."}
   if(mode==="edit"&&previous!=="edit"){v7LoadTeamProfile(false);v7ScheduleTeamSync();v7ObserveDraft()}
 }
 function v7ViewerAllowed(target){
