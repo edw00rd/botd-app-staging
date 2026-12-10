@@ -119,6 +119,7 @@ Proprietary software. No source-code license is granted.
 
     <main id="mainContent" class="content">
       <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+      <div id="checkpointNotice" class="notice hidden" role="status" aria-live="polite"><span id="checkpointText"></span> <button id="checkpointRetry" class="btn small hidden" type="button">Retry local backup</button></div>
 
       <section id="loadingView" class="loading" aria-label="Loading account">
         <div class="spinner" aria-hidden="true"></div>
@@ -288,6 +289,8 @@ Proprietary software. No source-code license is granted.
     let mfaRequired = false;
     let pendingEmail = sessionStorage.getItem("botd.pendingEmail") || "";
     let loadedAppAccountId = null;
+    let checkpointRetained = false;
+    let checkpointMessage = "";
     let editorReady = false;
     let fullscreenFallback = false;
     let deviceState=null,deviceBusy=false,deviceRequest=0,devicePoll=0;
@@ -388,7 +391,36 @@ Proprietary software. No source-code license is granted.
       try { await document.exitFullscreen(); } catch {}
     }
 
+    /** Preserve a ready editor synchronously before any intentional removal.
+     * Failed storage retains only the hidden, frozen old frame. Never render
+     * that frame as another account or replace it before backup succeeds. */
+    function checkpointEditor() {
+      if (!loadedAppAccountId) return true;
+      if (!editorReady && !checkpointRetained) return true; // not yet exposed for editing
+      let result;
+      try {
+        result = elements.appFrame.contentWindow.BOTDCheckpointWorkspace(loadedAppAccountId);
+      } catch { result = {ok:false}; }
+      checkpointRetained = result?.ok !== true;
+      if (checkpointRetained) {
+        elements.appFrame.style.visibility = "hidden";
+        setEditorReady(false);
+        checkpointMessage = "Local backup could not be confirmed. Keep this tab open and retry local backup before switching workspaces.";
+      } else if (!result.skipped) {
+        checkpointMessage = "Workspace saved locally. Cloud synchronization resumes when editing is authorized.";
+      }
+      renderCheckpointNotice();
+      return !checkpointRetained;
+    }
+    function renderCheckpointNotice() {
+      const root=document.getElementById("checkpointNotice");
+      root.classList.toggle("hidden",!checkpointMessage);
+      document.getElementById("checkpointText").textContent=checkpointMessage;
+      document.getElementById("checkpointRetry").classList.toggle("hidden",!checkpointRetained);
+    }
     function unloadProtectedApp() {
+      elements.appFrame.style.visibility = "hidden";
+      if (!checkpointEditor()) return false;
       setEditorReady(false);
       if (loadedAppAccountId !== null || elements.appFrame.hasAttribute("src")) {
         elements.appFrame.removeAttribute("src");
@@ -397,7 +429,13 @@ Proprietary software. No source-code license is granted.
       fullscreenFallback = false;
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       syncFullscreenState();
+      return true;
     }
+
+    document.getElementById("checkpointRetry").addEventListener("click", async () => {
+      if (!checkpointRetained || !unloadProtectedApp()) return;
+      try { await refreshAccount(); } catch (error) { message(error.message,"error"); }
+    });
 
     function message(text, type = "info") {
       if (!text) {
@@ -757,6 +795,15 @@ Proprietary software. No source-code license is granted.
       try{
         const d=await api("/api/devices",{method:"POST",body:{action,target,account:userId,deviceClass:deviceClass()}});
         if(request!==deviceRequest||account?.user?.id!==userId)return;
+        // Freeze the old edit context before applying a downgrade. A failed
+        // checkpoint must not be overwritten by a new frame or view-mode load.
+        if (checkpointRetained) {
+          elements.appFrame.style.visibility="hidden";
+          renderCheckpointNotice();
+          return;
+        }
+        if (loadedAppAccountId && loadedAppAccountId!==userId && !unloadProtectedApp()) return;
+        if (deviceState?.editing===true && (!d.active||!d.editing) && !checkpointEditor()) return;
         deviceState=d;
         document.body.dataset.botdDeviceCategory=d.category||"";
         elements.appFrame.style.visibility=d.active?"visible":"hidden";
@@ -780,6 +827,8 @@ Proprietary software. No source-code license is granted.
           return;
         }
         if (error.code === "mfa_required" || error.code === "authentication_required") {
+          elements.appFrame.style.visibility="hidden";
+          checkpointEditor();
           // A server denial is different from transport failure; preserve
           // local storage but stop granting editing control.
           await refreshAccount().catch(() => {
@@ -790,6 +839,7 @@ Proprietary software. No source-code license is granted.
           });
           return;
         }
+        checkpointEditor();
         deviceState={active:false,editing:false,category:"device",devices:[]};setEditorReady(editorReady);postEditorCommand("device-mode",{mode:"blocked"});elements.appFrame.style.visibility="hidden";renderDevices(true);deviceEl("deviceDetail").textContent=error.message+" Retry using the device menu or sign in again."
       }finally{deviceBusy=false}
     }
@@ -866,6 +916,12 @@ Proprietary software. No source-code license is granted.
       elements.billingButton.classList.toggle("hidden", !hasBilling);
 
       if (data.entitlement?.active) {
+        if (checkpointRetained) {
+          showOnly("authView");
+          elements.appFrame.style.visibility="hidden";
+          renderCheckpointNotice();
+          return;
+        }
         clearPendingPlan();
         cleanQuery("plan", "action");
         showOnly("appView");
@@ -1097,8 +1153,16 @@ Proprietary software. No source-code license is granted.
         if(typeof payload.label==="string"&&payload.label.length<=160){node.textContent=payload.label;node.title=payload.detail||payload.label;node.dataset.tone=["saved","pending","warning","error"].includes(payload.tone)?payload.tone:""}
         return;
       }
+      if(payload.type==="checkpoint-failed"){
+        checkpointRetained=true;
+        checkpointEditor();
+        // Never reveal a frame after a failed authority-loss checkpoint.
+        if(checkpointRetained)showOnly("authView");
+        return;
+      }
       if(payload.type==="device-conflict"){checkDevice("status",null,true,false);return}
       if (payload.type !== "editor-ready") return;
+      if(checkpointRetained)return;
       setEditorReady(true);
       setWorkspaceIdentity(payload.workspace);
       postEditorCommand("device-mode",{mode:deviceState?.active?(deviceState.editing?"edit":"view"):"blocked",category:deviceState?.category});
@@ -1119,10 +1183,16 @@ Proprietary software. No source-code license is granted.
     elements.signoutButton.addEventListener("click", async () => {
       setBusy(elements.signoutButton, true);
       clearMfaDialog();
-      unloadProtectedApp();
+      const preserved=unloadProtectedApp();
       try { await api("/api/auth/signout", { method:"POST", body:{} }); } catch {}
       sessionStorage.removeItem("botd.pendingEmail");
       sessionStorage.removeItem(RECOVERY_ACCOUNT_KEY);
+      if (!preserved) {
+        account=null;deviceState=null;deviceRequest++;
+        showOnly("authView");renderCheckpointNotice();
+        setBusy(elements.signoutButton,false);
+        return;
+      }
       location.assign("/");
     });
 
