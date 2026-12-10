@@ -110,6 +110,7 @@ Proprietary software. No source-code license is granted.
       </div>
       <div id="headerActions" class="header-actions hidden">
         <span id="headerMeta" class="header-meta"></span>
+        <button id="securityButton" class="btn small ghost hidden" type="button" aria-label="Account security">Security</button>
         <button id="billingButton" class="btn small ghost hidden" type="button"><span class="full-label">Manage billing</span><span class="compact-label">Billing</span></button>
         <button id="devicesButton" class="btn small hidden" type="button">Devices</button><button id="signoutButton" class="btn small" type="button">Sign out</button>
       </div>
@@ -208,6 +209,29 @@ Proprietary software. No source-code license is granted.
     <footer class="footer">© 2026 FENRIR LLC. All rights reserved. · <a href="https://botdhockey.com/">Product site</a> · <a href="https://botdhockey.com/terms/">Terms</a> · <a href="https://botdhockey.com/privacy/">Privacy</a></footer>
   </div>
 
+  <!-- Enrollment secrets and codes exist only in this temporary dialog.
+       Never persist them in browser storage or send them to logging services. -->
+  <dialog id="mfaDialog" aria-labelledby="mfaTitle" aria-describedby="mfaDetail">
+    <div class="dialog-body">
+      <h2 id="mfaTitle">Account security</h2>
+      <p id="mfaDetail" class="subcopy" aria-live="polite">Checking your account…</p>
+      <div id="mfaSetup" class="hidden">
+        <p class="subcopy">Add a time-based account in your authenticator app using this setup key. Keep the key private. Then enter the six-digit code.</p>
+        <div class="field"><label for="mfaSecret">Setup key</label><input id="mfaSecret" type="text" readonly autocomplete="off" spellcheck="false"></div>
+      </div>
+      <form id="mfaForm" class="hidden">
+        <div class="field"><label for="mfaFactor">Authenticator</label><select id="mfaFactor" required style="width:100%;padding:10px;color:inherit;background:var(--panel,#20252b);border:1px solid var(--line,#616873);border-radius:8px"></select></div>
+        <div class="field"><label for="mfaCode">Six-digit authenticator code</label><input id="mfaCode" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div>
+        <button id="mfaVerify" class="btn primary" type="submit">Verify</button>
+      </form>
+      <p id="mfaError" class="subcopy" role="alert"></p>
+    </div>
+    <div class="dialog-actions">
+      <button id="mfaClose" class="btn ghost" type="button">Close</button>
+      <button id="mfaSignout" class="btn ghost" type="button">Sign out</button>
+      <button id="mfaEnroll" class="btn primary hidden" type="button">Enable two-step verification</button>
+    </div>
+  </dialog>
   <dialog id="forgotDialog">
     <form id="forgotForm" method="dialog">
       <div class="dialog-body">
@@ -246,7 +270,7 @@ Proprietary software. No source-code license is granted.
         "pendingConfirmation","resendButton","forgotButton","forgotDialog","forgotForm",
         "forgotEmail","forgotCancel","recoveryForm","newPassword","newPasswordConfirm",
         "headerActions","headerMeta","headerSubscription","headerSubscriptionText","headerSecureLock","editorActions","shellNewButton","shellSaveButton",
-        "billingButton","signoutButton","fullscreenButton","plansIdentity","billingWarning","planSelectionNote",
+        "securityButton","billingButton","signoutButton","fullscreenButton","plansIdentity","billingWarning","planSelectionNote",
         "appGraceWarning","appFrame"
       ].map(id => [id, document.getElementById(id)])
     );
@@ -254,6 +278,14 @@ Proprietary software. No source-code license is granted.
     const RECOVERY_ACCOUNT_KEY = "botd.recoveryAccount";
     const PENDING_PLAN_KEY = "botd.pendingPlan";
     let account = null;
+    // Keep only public account/session identifiers and temporary factor IDs.
+    // The Worker owns credentials; generation fencing discards stale UI replies.
+    const mfaEl = id => document.getElementById(id);
+    const mfaDialog = mfaEl("mfaDialog");
+    let mfaContext = null;
+    let mfaGeneration = 0;
+    let mfaBusy = false;
+    let mfaRequired = false;
     let pendingEmail = sessionStorage.getItem("botd.pendingEmail") || "";
     let loadedAppAccountId = null;
     let editorReady = false;
@@ -404,6 +436,159 @@ Proprietary software. No source-code license is granted.
         : [...formOrButton.querySelectorAll("button,input")];
       for (const control of controls) control.disabled = busy;
     }
+
+    /** Remove temporary setup material without touching locally saved plays. */
+    function clearMfaDialog() {
+      mfaGeneration++;
+      mfaContext = null;
+      mfaBusy = false;
+      mfaRequired = false;
+      mfaEl("mfaSecret").value = "";
+      mfaEl("mfaCode").value = "";
+      mfaEl("mfaFactor").replaceChildren();
+      mfaEl("mfaSetup").classList.add("hidden");
+      mfaEl("mfaForm").classList.add("hidden");
+      mfaEl("mfaError").textContent = "";
+      mfaEl("mfaEnroll").classList.add("hidden");
+      for (const id of ["mfaEnroll","mfaVerify","mfaFactor","mfaCode","mfaClose","mfaSignout"]) mfaEl(id).disabled = false;
+      if (mfaDialog.open) mfaDialog.close();
+    }
+
+    /** Restrict the modal to the current request while a credential changes. */
+    function setMfaBusy(busy) {
+      mfaBusy = busy;
+      for (const id of ["mfaEnroll","mfaVerify","mfaFactor","mfaCode","mfaClose","mfaSignout"]) {
+        mfaEl(id).disabled = busy;
+      }
+    }
+
+    /** Add provider-verified factor labels as text, never as HTML. */
+    function showMfaFactors(factors) {
+      const select = mfaEl("mfaFactor");
+      select.replaceChildren();
+      for (const factor of factors || []) {
+        const option = document.createElement("option");
+        option.value = factor.id;
+        option.textContent = factor.label || "Authenticator app";
+        select.append(option);
+      }
+      mfaEl("mfaForm").classList.toggle("hidden", !select.options.length);
+    }
+
+    /**
+     * Display either mandatory verification or optional account security.
+     * A required dialog cannot be dismissed to reveal application data.
+     * Server assurance, not this modal, is the authorization boundary.
+     */
+    async function openMfa(required = false) {
+      if (mfaBusy) return;
+      clearMfaDialog();
+      mfaRequired = required;
+      const generation = mfaGeneration;
+      mfaEl("mfaTitle").textContent = required ? "Two-step verification" : "Account security";
+      mfaEl("mfaDetail").textContent = "Checking your account security…";
+      mfaEl("mfaClose").classList.toggle("hidden", required);
+      mfaEl("mfaSignout").classList.toggle("hidden", !required);
+      mfaDialog.showModal();
+      setMfaBusy(true);
+      try {
+        const status = await api("/api/auth/mfa/status");
+        if (generation !== mfaGeneration) return;
+        if (status.accountId !== account?.user?.id) throw Error("Account changed. Sign in again.");
+        mfaContext = { accountId: status.accountId, sessionId: status.sessionId };
+        mfaRequired = required || status.state === "mfa_pending";
+        mfaEl("mfaClose").classList.toggle("hidden", mfaRequired);
+        mfaEl("mfaSignout").classList.toggle("hidden", !mfaRequired);
+        showMfaFactors(mfaRequired ? status.factors : []);
+        mfaEl("mfaEnroll").classList.toggle("hidden", !status.canEnroll);
+        mfaEl("mfaEnroll").textContent = status.required && status.aal2
+          ? "Add backup authenticator" : "Enable two-step verification";
+        mfaEl("mfaDetail").textContent = mfaRequired
+          ? status.factors.length ? "Enter the six-digit code from your authenticator app."
+            : status.canEnroll ? "Set up an authenticator to continue."
+            : "No verified authenticator is available. Sign out and contact support."
+          : status.protected ? "Two-step verification is enabled. Add a backup authenticator if needed."
+            : "Protect your account with an authenticator app.";
+        if (!mfaRequired && !status.canEnroll) {
+          mfaEl("mfaDetail").textContent += " Sign in again to manage authenticators.";
+        }
+      } catch (error) {
+        if (generation === mfaGeneration) mfaEl("mfaError").textContent = error.message;
+      } finally {
+        if (generation === mfaGeneration) setMfaBusy(false);
+      }
+    }
+
+    /** Serialize MFA actions in supporting browsers and bind them server-side. */
+    async function withMfaAction(action) {
+      if (mfaBusy || !mfaContext) return;
+      const generation = mfaGeneration;
+      const binding = { ...mfaContext };
+      setMfaBusy(true);
+      mfaEl("mfaError").textContent = "";
+      const run = async () => {
+        if (generation !== mfaGeneration || binding.accountId !== account?.user?.id) return;
+        await action(binding, generation);
+      };
+      try {
+        if (navigator.locks?.request) await navigator.locks.request("botd-mfa", run);
+        else await run();
+      } catch (error) {
+        if (generation === mfaGeneration) mfaEl("mfaError").textContent = error.message;
+      } finally {
+        if (generation === mfaGeneration) setMfaBusy(false);
+      }
+    }
+
+    mfaEl("mfaEnroll").addEventListener("click", () => withMfaAction(async (binding, generation) => {
+      const data = await api("/api/auth/mfa/enroll", { method: "POST", body: binding });
+      if (generation !== mfaGeneration) return;
+      if (data.accountId !== binding.accountId || data.sessionId !== binding.sessionId) {
+        throw Error("Account session changed. Sign in again.");
+      }
+      mfaEl("mfaSecret").value = data.secret;
+      mfaEl("mfaSetup").classList.remove("hidden");
+      mfaEl("mfaEnroll").classList.add("hidden");
+      showMfaFactors([{ id: data.id, label: "New authenticator" }]);
+      mfaEl("mfaDetail").textContent = "Confirm the new authenticator before closing this dialog.";
+      mfaEl("mfaCode").focus();
+    }));
+
+    mfaEl("mfaForm").addEventListener("submit", event => {
+      event.preventDefault();
+      const code = mfaEl("mfaCode").value.trim();
+      const factorId = mfaEl("mfaFactor").value;
+      mfaEl("mfaCode").value = "";
+      if (!/^\d{6}$/.test(code)) {
+        mfaEl("mfaError").textContent = "Enter a six-digit authenticator code.";
+        return;
+      }
+      void withMfaAction(async (binding, generation) => {
+        await api("/api/auth/mfa/verify", { method: "POST", body: { ...binding, factorId, code } });
+        if (generation !== mfaGeneration) return;
+        clearMfaDialog();
+        try {
+          await refreshAccount();
+          await processCheckoutReturn();
+          message("Two-step verification complete.", "success");
+        } catch (error) {
+          message(error.message, "error");
+        }
+      });
+    });
+
+    mfaEl("mfaClose").addEventListener("click", () => {
+      if (!mfaRequired && !mfaBusy) clearMfaDialog();
+    });
+    mfaEl("mfaSignout").addEventListener("click", () => {
+      clearMfaDialog();
+      elements.signoutButton.click();
+    });
+    mfaDialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      if (!mfaRequired && !mfaBusy) clearMfaDialog();
+    });
+    elements.securityButton.addEventListener("click", () => openMfa(false));
 
     function switchAuth(mode, clearNotice = true) {
       const signup = mode === "signup";
@@ -594,6 +779,17 @@ Proprietary software. No source-code license is granted.
           if(open){renderDevices(true);deviceEl("deviceDetail").textContent="Connection unavailable. Local work is preserved; device changes require a connection."}
           return;
         }
+        if (error.code === "mfa_required" || error.code === "authentication_required") {
+          // A server denial is different from transport failure; preserve
+          // local storage but stop granting editing control.
+          await refreshAccount().catch(() => {
+            deviceState = { active:false, editing:false, category:"device", devices:[] };
+            setEditorReady(editorReady);
+            postEditorCommand("device-mode", {mode:"blocked"});
+            elements.appFrame.style.visibility = "hidden";
+          });
+          return;
+        }
         deviceState={active:false,editing:false,category:"device",devices:[]};setEditorReady(editorReady);postEditorCommand("device-mode",{mode:"blocked"});elements.appFrame.style.visibility="hidden";renderDevices(true);deviceEl("deviceDetail").textContent=error.message+" Retry using the device menu or sign in again."
       }finally{deviceBusy=false}
     }
@@ -609,7 +805,9 @@ Proprietary software. No source-code license is granted.
 
     function renderAccount(data) {
       if(account?.user?.id!==data?.user?.id){deviceRequest++;deviceState=null;unloadProtectedApp()}
+      if (account?.user?.id !== data?.user?.id) clearMfaDialog();
       account = data;
+      elements.securityButton.classList.toggle("hidden", !data?.authenticated || !data?.mfaEnabled || data?.recovery === true);
       deviceEl("devicesButton").classList.toggle("hidden",!data?.entitlement?.active||data?.recovery===true);
       setAppGraceWarning();
       setHeaderSubscription();
@@ -621,7 +819,21 @@ Proprietary software. No source-code license is granted.
       if (accountLabel) elements.headerMeta.setAttribute("aria-label", `Signed in as ${accountLabel}`);
       else elements.headerMeta.removeAttribute("aria-label");
 
+      if (data?.mfaPending === true) {
+        deviceRequest++;
+        deviceState = null;
+        unloadProtectedApp();
+        if (deviceDialog.open) deviceDialog.close();
+        showOnly("authView");
+        elements.billingButton.classList.add("hidden");
+        setHeaderSubscription("Two-step verification required", "muted");
+        // The modal blocks sign-in and plan controls until the Worker accepts MFA.
+        void openMfa(true);
+        return;
+      }
+
       if (!authenticated) {
+        if (mfaDialog.open) clearMfaDialog();
         unloadProtectedApp();
         showOnly("authView");
         elements.billingButton.classList.add("hidden");
@@ -900,6 +1112,7 @@ Proprietary software. No source-code license is granted.
 
     elements.signoutButton.addEventListener("click", async () => {
       setBusy(elements.signoutButton, true);
+      clearMfaDialog();
       unloadProtectedApp();
       try { await api("/api/auth/signout", { method:"POST", body:{} }); } catch {}
       sessionStorage.removeItem("botd.pendingEmail");
@@ -922,8 +1135,8 @@ Proprietary software. No source-code license is granted.
           message("Checkout was canceled. No charge was created.", "warn");
           cleanQuery("checkout");
         }
-        await refreshAccount();
-        await processCheckoutReturn();
+        const initialAccount = await refreshAccount();
+        if (initialAccount.authenticated && !initialAccount.recovery) await processCheckoutReturn();
       } catch (error) {
         sessionStorage.removeItem(RECOVERY_ACCOUNT_KEY);
         cleanQuery("mode", "auth_error");
