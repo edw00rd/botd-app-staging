@@ -799,11 +799,15 @@ Proprietary software. No source-code license is granted.
         // checkpoint must not be overwritten by a new frame or view-mode load.
         if (checkpointRetained) {
           elements.appFrame.style.visibility="hidden";
+          showOnly("authView");
           renderCheckpointNotice();
           return;
         }
         if (loadedAppAccountId && loadedAppAccountId!==userId && !unloadProtectedApp()) return;
-        if (deviceState?.editing===true && (!d.active||!d.editing) && !checkpointEditor()) return;
+        if (deviceState?.editing===true && (!d.active||!d.editing) && !checkpointEditor()) {
+          showOnly("authView");
+          return;
+        }
         deviceState=d;
         document.body.dataset.botdDeviceCategory=d.category||"";
         elements.appFrame.style.visibility=d.active?"visible":"hidden";
@@ -1157,7 +1161,9 @@ Proprietary software. No source-code license is granted.
         checkpointRetained=true;
         checkpointEditor();
         // Never reveal a frame after a failed authority-loss checkpoint.
+        elements.appFrame.style.visibility="hidden";
         if(checkpointRetained)showOnly("authView");
+        else {unloadProtectedApp();void refreshAccount().catch(error=>message(error.message,"error"));}
         return;
       }
       if(payload.type==="device-conflict"){checkDevice("status",null,true,false);return}
@@ -1189,6 +1195,9 @@ Proprietary software. No source-code license is granted.
       sessionStorage.removeItem(RECOVERY_ACCOUNT_KEY);
       if (!preserved) {
         account=null;deviceState=null;deviceRequest++;
+        elements.headerActions.classList.add("hidden");
+        elements.securityButton.classList.add("hidden");
+        elements.billingButton.classList.add("hidden");
         showOnly("authView");renderCheckpointNotice();
         setBusy(elements.signoutButton,false);
         return;
