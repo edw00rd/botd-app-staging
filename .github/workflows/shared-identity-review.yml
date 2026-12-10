@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/**'
       - 'public/index.html'
+      - 'public/account-recovery*'
       - 'scripts/**'
       - 'SHA256SUMS.txt'
       - '.github/workflows/shared-identity-review.yml'
@@ -29,6 +30,9 @@ jobs:
           node --check src/identity-mfa.js
           node scripts/test-shared-identity-mfa.mjs
           node scripts/test-shared-identity-worker.mjs
+          node --check src/identity-recovery.js
+          node --check public/account-recovery.js
+          node scripts/test-shared-recovery.mjs
       - name: Check source integrity
         run: sha256sum -c SHA256SUMS.txt
       - run: npm ci
