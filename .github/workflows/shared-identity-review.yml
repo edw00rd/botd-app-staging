@@ -4,6 +4,7 @@ on:
     branches: [review/shared-identity-auth]
     paths:
       - 'src/**'
+      - 'private/app-v6.8.html.txt'
       - 'public/index.html'
       - 'public/account-recovery*'
       - 'scripts/**'
@@ -33,6 +34,7 @@ jobs:
           node --check src/identity-recovery.js
           node --check public/account-recovery.js
           node scripts/test-shared-recovery.mjs
+          node scripts/test-auth-workspace-checkpoint.mjs
       - name: Check source integrity
         run: sha256sum -c SHA256SUMS.txt
       - run: npm ci
