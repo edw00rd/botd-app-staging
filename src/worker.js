@@ -21,6 +21,10 @@ function deployment(env) {
 }
 function assertEnvironmentIsolation(env) {
   const config=deployment(env);
+  // The shared identity candidate is restricted to explicit staging review.
+  if (config.live && env.FENRIR_SHARED_AUTH_REVIEW === "1") {
+    throw new AppError(503, "review_mode_prohibited", "Shared identity review is staging-only.");
+  }
   if (env.APP_URL?.replace(/\/$/, "") !== config.appUrl || env.SUPABASE_URL?.replace(/\/$/, "") !== config.supabaseUrl)
     throw new AppError(503,"environment_isolation_failed","Application and Supabase URLs must match the selected environment.");
 }
@@ -158,6 +162,10 @@ async function routeApiRequest(request, env, ctx, path) {
   switch (`${request.method} ${path}`) {
     case "GET /api/health":
       return handleHealth(env);
+    case "GET /api/auth/mfa/status":
+    case "POST /api/auth/mfa/enroll":
+    case "POST /api/auth/mfa/verify":
+      return handleMfaRequest(request, env, path);
     case "GET /api/auth/session":
       return handleSession(request, env);
     case "POST /api/auth/signup":
@@ -307,6 +315,113 @@ async function handleSignup(request, env) {
   );
 }
 
+/**
+ * Review-only bridge to the shared assurance RPC. Never use the backend key
+ * here: PostgREST must verify the current caller's actual access token.
+ * Disabled on existing deployments until full schema and recovery acceptance.
+ */
+function sharedAuthReview(env) {
+  return !isLive(env) && env.FENRIR_SHARED_AUTH_REVIEW === "1";
+}
+
+/** Execute only our two self-scoped identity RPCs with the caller's token. */
+async function identityRpc(env, token, name) {
+  if (!["fenrir_playbook_assurance", "fenrir_confirm_playbook_mfa"].includes(name)) {
+    throw new AppError(503, "policy_unavailable", "Account security is unavailable.");
+  }
+  const result = await supabaseAuthRequest(env, "/rest/v1/rpc/" + name, {
+    method: "POST", accessToken: token, body: {},
+    allowAuthFailure: true,
+  });
+  if (!result.response.ok) {
+    throw new AppError(503, "policy_unavailable", "Account security is unavailable. Try again later.");
+  }
+  return result.data;
+}
+
+/**
+ * Check ordinary assurance on every protected route, including service-role
+ * billing routes. Never infer MFA from cookies or the browser's current view.
+ * Persist sticky protection for externally verified AAL2 sessions as well.
+ */
+async function reviewAssurance(session, env) {
+  if (session.recovery) return { state: "denied" };
+  const { interpretAssurance } = await import("./identity-mfa.js");
+  let assurance = interpretAssurance(
+    await identityRpc(env, session.accessToken, "fenrir_playbook_assurance")
+  );
+  if (assurance.state === "verified" && assurance.aal2 && !assurance.protected) {
+    if (await identityRpc(env, session.accessToken, "fenrir_confirm_playbook_mfa") !== true) {
+      throw new AppError(503, "policy_unavailable", "MFA protection could not be confirmed.");
+    }
+    assurance = interpretAssurance(
+      await identityRpc(env, session.accessToken, "fenrir_playbook_assurance")
+    );
+    if (assurance.state !== "verified" || !assurance.aal2 || !assurance.protected) {
+      throw new AppError(403, "mfa_required", "Complete account verification to continue.");
+    }
+  }
+  return assurance;
+}
+
+/** Return only the pending account context; never reveal billing or editor data. */
+function restrictedAccountResponse(session, assurance) {
+  const pending = assurance.state === "mfa_pending";
+  return jsonResponseWithCookies({
+    ok: true, authenticated: false, mfaPending: pending, mfaEnabled: true,
+    ...(pending ? { user: publicUser(session.user) } : {}),
+  }, 200, pending ? session.cookieHeaders : clearSessionCookies());
+}
+
+/**
+ * MFA status/enroll/verify is separate from ordinary protected endpoints.
+ * Bind mutations to the currently verified account and session ID so a stale
+ * tab cannot submit an enrollment or code for a newly switched account.
+ * AAL1 cookies are only a primary credential; every protected endpoint
+ * independently enforces assurance. No access or refresh token enters JSON.
+ */
+async function handleMfaRequest(request, env, path) {
+  if (!sharedAuthReview(env)) {
+    throw new AppError(404, "not_found", "Account security review is unavailable.");
+  }
+  if (request.method === "POST" && request.headers.get("Origin") !== getAppUrl(env)) {
+    throw new AppError(403, "cross_origin_blocked", "Use the current application to verify your account.");
+  }
+  const session = await resolveSession(request, env);
+  if (!session || session.recovery) {
+    throw new AppError(401, "authentication_required", "Sign in again to continue.");
+  }
+
+  const { createMfaAdapter } = await import("./identity-mfa.js");
+  const adapter = createMfaAdapter({
+    rpc: (token, name) => identityRpc(env, token, name),
+    auth: async (token, endpoint, options) => {
+      const result = await supabaseAuthRequest(env, "/auth/v1" + endpoint, {
+        ...options, accessToken: token, friendlyAuthErrors: true,
+      });
+      return result.data;
+    },
+    makeLabel: () => "Playbook authenticator " + crypto.randomUUID().slice(0, 8),
+  });
+  const binding = { accountId: session.user.id, sessionId: authSessionId(session) };
+  if (path === "/api/auth/mfa/status") {
+    const status = await adapter.status(session);
+    return jsonResponseWithCookies({ ok: true, ...status, ...binding }, 200, session.cookieHeaders);
+  }
+
+  const body = await readJson(request);
+  if (body.accountId !== binding.accountId || body.sessionId !== binding.sessionId) {
+    throw new AppError(409, "account_context_mismatch", "Account session changed. Sign in again.");
+  }
+  if (path === "/api/auth/mfa/enroll") {
+    const enrollment = await adapter.enroll(session);
+    return jsonResponseWithCookies({ ok: true, ...enrollment, ...binding }, 200, session.cookieHeaders);
+  }
+  const verified = await adapter.verify(session, body.factorId, body.code);
+  return jsonResponseWithCookies({ ok: true, message: "Two-step verification complete." }, 200,
+    [...sessionCookies(verified), clearRecoveryCookie()]);
+}
+
 async function handleSignin(request, env) {
   assertSupabaseAuthConfig(env);
   const body = await readJson(request);
@@ -332,6 +447,21 @@ async function handleSignin(request, env) {
     );
   }
 
+  if (sharedAuthReview(env)) {
+    const user = await getSupabaseUser(env, result.data.access_token);
+    if (!user || user.id !== result.data.user?.id) {
+      throw new AppError(401, "authentication_required", "Sign in again to continue.");
+    }
+    const assurance = await reviewAssurance({ user, accessToken: result.data.access_token, recovery: false }, env);
+    if (assurance.state === "denied") {
+      throw new AppError(403, "authentication_required", "This account cannot access Playbook Studio.");
+    }
+    return jsonResponseWithCookies({
+      ok: true, mfaPending: assurance.state === "mfa_pending",
+      message: assurance.state === "mfa_pending" ? "Complete two-step verification." : "Signed in.",
+    }, 200, [...sessionCookies(result.data), clearRecoveryCookie()]);
+  }
+
   return jsonResponseWithCookies(
     {
       ok: true,
@@ -348,7 +478,15 @@ async function handleSignout(request, env) {
   const session = await resolveSession(request, env);
 
   if (session?.accessToken) {
-    if(!isLive(env))try{await deviceOperation(request,env,session,"release")}catch(error){console.warn("Device lease release failed",error.code||"unknown")}
+    // Pending/recovery credentials may sign out but cannot acquire or mutate
+    // application device leases. Logout remains available if policy is down.
+    if (!isLive(env)) {
+      try {
+        if (!sharedAuthReview(env) || (await reviewAssurance(session, env)).state === "verified") {
+          await deviceOperation(request, env, session, "release");
+        }
+      } catch (error) { console.warn("Device lease release skipped", error.code || "unknown"); }
+    }
     try {
       await supabaseAuthRequest(env, "/auth/v1/logout?scope=local", {
         method: "POST",
@@ -394,6 +532,9 @@ async function handleResendConfirmation(request, env) {
 
 async function handlePasswordRecovery(request, env) {
   assertSupabaseAuthConfig(env);
+  if (sharedAuthReview(env)) {
+    throw new AppError(403, "recovery_review_pending", "Password recovery is not enabled in this review.");
+  }
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   // Supabase's default recovery email redirects with a session in the URL
@@ -420,6 +561,15 @@ async function handlePasswordRecovery(request, env) {
 
 async function handleAdoptSession(request, env) {
   assertSupabaseAuthConfig(env);
+  // Do not adopt a browser-supplied token pair in review mode. Email
+  // confirmation still completes at the provider; ordinary access requires
+  // a fresh password sign-in. Recovery integration is the next gated phase.
+  if (sharedAuthReview(env)) {
+    return jsonResponseWithCookies({
+      ok: false, error: "fresh_signin_required",
+      message: "Email link received. Sign in with your password. Recovery is not enabled in this review.",
+    }, 403, clearSessionCookies());
+  }
   const body = await readJson(request);
   const accessToken = requireToken(body.accessToken, "access token", 20);
   // Supabase refresh tokens are opaque and may be shorter than JWT access
@@ -462,6 +612,9 @@ async function handleAdoptSession(request, env) {
 
 async function handlePasswordChange(request, env) {
   assertSupabaseAuthConfig(env);
+  if (sharedAuthReview(env)) {
+    throw new AppError(403, "recovery_review_pending", "Password recovery is not enabled in this review.");
+  }
   const session = await requireSession(request, env);
   if (!session.recovery) {
     throw new AppError(
@@ -512,16 +665,22 @@ async function handleSession(request, env) {
 
   if (!session) {
     return jsonResponseWithCookies(
-      { ok: true, authenticated: false },
+      { ok: true, authenticated: false, mfaEnabled: sharedAuthReview(env) },
       200,
       clearSessionCookies(),
     );
+  }
+
+  if (sharedAuthReview(env)) {
+    const assurance = await reviewAssurance(session, env);
+    if (assurance.state !== "verified") return restrictedAccountResponse(session, assurance);
   }
 
   return jsonResponseWithCookies(
     {
       ok: true,
       authenticated: true,
+      mfaEnabled: sharedAuthReview(env),
       user: publicUser(session.user),
       recovery: session.recovery === true,
     },
@@ -536,12 +695,16 @@ async function handleAccount(request, env) {
 
   if (!session) {
     return jsonResponseWithCookies(
-      { ok: true, authenticated: false },
+      { ok: true, authenticated: false, mfaEnabled: sharedAuthReview(env) },
       200,
       clearSessionCookies(),
     );
   }
 
+  if (sharedAuthReview(env)) {
+    const assurance = await reviewAssurance(session, env);
+    if (assurance.state !== "verified") return restrictedAccountResponse(session, assurance);
+  }
   const data = await buildAccountPayload(session, env);
   return jsonResponseWithCookies(data, 200, session.cookieHeaders);
 }
@@ -766,6 +929,14 @@ async function handleAuthConfirmation(request, env) {
       throw new AppError(401, "invalid_confirmation", "The email link is invalid or expired.");
     }
 
+    if (sharedAuthReview(env)) {
+      // Do not establish an ordinary session from an email-only verification.
+      // Recovery must use its dedicated reviewed workflow before activation.
+      const destination = type === "recovery"
+        ? getAppUrl(env) + "/?auth_error=recovery_review_pending"
+        : getAppUrl(env) + "/?auth=confirmed";
+      return redirectResponse(destination, clearSessionCookies());
+    }
     const cookies = sessionCookies(result.data);
     cookies.push(
       type === "recovery"
@@ -790,6 +961,14 @@ async function serveProtectedApplication(request, env) {
 
   if (!session) {
     return redirectResponse(`${getAppUrl(env)}/?next=app`, clearSessionCookies());
+  }
+
+  if (sharedAuthReview(env)) {
+    const assurance = await reviewAssurance(session, env);
+    if (assurance.state !== "verified") {
+      return redirectResponse(getAppUrl(env) + "/?next=app",
+        assurance.state === "mfa_pending" ? session.cookieHeaders : clearSessionCookies());
+    }
   }
 
   const requestedAccountId = new URL(request.url).searchParams.get("account");
@@ -948,10 +1127,18 @@ async function resolveSession(request, env) {
   }
 }
 
+/** Every protected API must use this gate, including backend billing calls. */
 async function requireSession(request, env) {
   const session = await resolveSession(request, env);
   if (!session) {
     throw new AppError(401, "authentication_required", "Sign in to continue.");
+  }
+  if (sharedAuthReview(env)) {
+    const assurance = await reviewAssurance(session, env);
+    if (assurance.state !== "verified") {
+      throw new AppError(403, assurance.state === "mfa_pending" ? "mfa_required" : "authentication_required",
+        "Complete account verification to continue.");
+    }
   }
   return session;
 }
@@ -1082,6 +1269,7 @@ async function buildAccountPayload(session, env) {
   return {
     ok: true,
     authenticated: true,
+    mfaEnabled: sharedAuthReview(env),
     user: publicUser(session.user),
     recovery: session.recovery === true,
     entitlement: entitlement
@@ -2190,6 +2378,12 @@ function addResponseHeaders(response, requestId) {
 
 function normalizeError(error) {
   if (error instanceof AppError) return error;
+  // Adapter errors contain only fixed, non-secret messages and known codes.
+  if (error?.name === "IdentityError") {
+    const status = { authentication_required: 401, mfa_required: 403, invalid_mfa_code: 400,
+      policy_unavailable: 503, provider_unavailable: 502 }[error.code];
+    if (status) return new AppError(status, error.code, error.message);
+  }
   return new AppError(
     500,
     "internal_error",
