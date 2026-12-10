@@ -116,6 +116,11 @@ async function routeRequest(request, env, ctx) {
     );
   }
 
+  if (path === "/account-recovery" && sharedAuthReview(env)) {
+    if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
+    return serveAssetAt(request, env, "/account-recovery.html", { cache: "no-store" });
+  }
+
   if (path === "/auth/confirm") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     return handleAuthConfirmation(request, env);
@@ -162,6 +167,13 @@ async function routeApiRequest(request, env, ctx, path) {
   switch (`${request.method} ${path}`) {
     case "GET /api/health":
       return handleHealth(env);
+    case "GET /api/auth/recovery/status":
+    case "POST /api/auth/recovery/request":
+    case "POST /api/auth/recovery/verify":
+    case "POST /api/auth/recovery/mfa":
+    case "POST /api/auth/recovery/reset":
+    case "POST /api/auth/recovery/cancel":
+      return handleSharedRecovery(request, env, path);
     case "GET /api/auth/mfa/status":
     case "POST /api/auth/mfa/enroll":
     case "POST /api/auth/mfa/verify":
@@ -528,6 +540,75 @@ async function handleResendConfirmation(request, env) {
     message:
       "If that address has a pending account, a new confirmation message has been sent.",
   });
+}
+
+// This provider credential is intentionally NOT the normal account cookie.
+// Its lifetime is bounded by the database transaction; no refresh is stored.
+const SHARED_RECOVERY_COOKIE = "__Host-botd_recovery_access";
+
+/**
+ * Shared password recovery for both B.O.T.D. apps. Use existing provider
+ * operations and database retirement state; never trust a browser token or
+ * use recovery credentials for normal app access. Only the backend registers
+ * a recovery transaction after provider verification.
+ */
+async function handleSharedRecovery(request, env, path) {
+  if (!sharedAuthReview(env)) throw new AppError(404,"not_found","Recovery unavailable.");
+  if (request.method === "POST" && request.headers.get("Origin") !== getAppUrl(env)) {
+    throw new AppError(403,"cross_origin_blocked","Use the recovery page to continue.");
+  }
+  const { createRecoveryAdapter } = await import("./identity-recovery.js");
+  const adapter = createRecoveryAdapter({
+    auth: async (token, endpoint, options) => {
+      const result = await supabaseAuthRequest(env,"/auth/v1"+endpoint,{
+        method:options.method,body:options.body,accessToken:token,allowAuthFailure:true,
+      });
+      if (!result.response.ok) {
+        if (options.neutral && result.response.status<500 && result.response.status!==429) return null;
+        throw new AppError(result.response.status>=500?502:result.response.status,
+          "recovery_request_failed",result.response.status===429
+            ?"Too many attempts. Wait before trying again."
+            :"Recovery verification or account update was not accepted.");
+      }
+      return result.data;
+    },
+    rpc: async (token,name) => {
+      if (!["academy_recovery_available","academy_recovery_status","fenrir_begin_recovery_reset"].includes(name)) {
+        throw new AppError(503,"policy_unavailable","Recovery unavailable.");
+      }
+      const result=await supabaseAuthRequest(env,"/rest/v1/rpc/"+name,{
+        method:"POST",body:{},accessToken:token,allowAuthFailure:true,
+      });
+      if (!result.response.ok) throw new AppError(result.response.status>=500?503:403,
+        "recovery_request_failed","Recovery security could not be confirmed. Request a new code.");
+      return result.data;
+    },
+    register: (user,session) => dbRpc(env,"fenrir_register_recovery",{p_user:user,p_session:session}),
+    sessionId: token => authSessionId({accessToken:token}),
+  });
+  const token=parseCookies(request.headers.get("Cookie")||"")[SHARED_RECOVERY_COOKIE];
+  const clear=()=>serializeCookie(SHARED_RECOVERY_COOKIE,"",0);
+  const pending=state=>jsonResponseWithCookies({ok:true,...state.status},200,
+    [serializeCookie(SHARED_RECOVERY_COOKIE,state.token,600)]);
+  if (path.endsWith("/cancel")) {
+    // Never globally sign out an unrelated ordinary account when cancelling.
+    return jsonResponseWithCookies({ok:true},200,[clear()]);
+  }
+  if (path.endsWith("/status")) {
+    const available=await adapter.available();
+    return jsonResponse({ok:true,available});
+  }
+  const body=await readJson(request);
+  if (path.endsWith("/request")) {
+    await adapter.requestCode(normalizeEmail(body.email));
+    return jsonResponseWithCookies({ok:true},200,[clear()]);
+  }
+  if (path.endsWith("/verify")) return pending(await adapter.verifyEmail(normalizeEmail(body.email),body.code));
+  if (path.endsWith("/mfa")) return pending(await adapter.verifyFactor(token,body,body.factorId,body.code));
+  const result=await adapter.reset(token,body,body.password);
+  // Do not touch ordinary cookies or local workspace data. The cutoff denies
+  // older sessions for this recovered account on the next server check.
+  return jsonResponseWithCookies({ok:true,...result},200,[clear()]);
 }
 
 async function handlePasswordRecovery(request, env) {
@@ -912,6 +993,11 @@ async function handleAuthConfirmation(request, env) {
     return redirectResponse(`${getAppUrl(env)}/?auth_error=invalid_link`);
   }
 
+  // In shared review mode do not consume the legacy recovery link or adopt
+  // a URL token. The existing eight-digit email code is the supported path.
+  if (sharedAuthReview(env) && type === "recovery") {
+    return redirectResponse(getAppUrl(env)+"/account-recovery");
+  }
   try {
     const result = await supabaseAuthRequest(env, "/auth/v1/verify", {
       method: "POST",
