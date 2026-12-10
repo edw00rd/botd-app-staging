@@ -1,0 +1,38 @@
+name: Shared identity review (no deployment)
+on:
+  push:
+    branches: [review/shared-identity-auth]
+    paths:
+      - 'src/**'
+      - 'public/index.html'
+      - 'scripts/**'
+      - 'SHA256SUMS.txt'
+      - '.github/workflows/shared-identity-review.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/review/shared-identity-auth'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: MFA adapter and Worker tests
+        run: |
+          node --check src/worker.js
+          node --check src/identity-mfa.js
+          node scripts/test-shared-identity-mfa.mjs
+          node scripts/test-shared-identity-worker.mjs
+      - name: Check source integrity
+        run: sha256sum -c SHA256SUMS.txt
+      - run: npm ci
+      - name: Full existing regressions
+        run: npm run check
+      - name: Staging dry build only
+        run: npm run build:staging
