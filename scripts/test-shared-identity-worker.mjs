@@ -32,6 +32,11 @@ const env = {
 const pending = {state:"mfa_pending",required:true,protected:true,aal2:false,fresh:true,enrollment_allowed:false};
 const verified = {...pending,state:"verified",aal2:true};
 let state = pending, policyUnavailable = false, calls = [], verifySuccess = true;
+let recoveryEnabled=true, recoveryRegistered=false, recoveryConsumed=false, resetFailure=false;
+const recoverySid="11111111-1111-4111-8111-111111111115";
+const recoveryToken=aal=>"x."+Buffer.from(JSON.stringify({session_id:recoverySid,aal})).toString("base64url")+".x";
+const recoveryPrimary=recoveryToken("aal1"),recoveryUpgraded=recoveryToken("aal2");
+const recoveryCookie=t=>"__Host-botd_recovery_access="+encodeURIComponent(t);
 const accountCookie = t => "__Host-botd_access="+encodeURIComponent(t)+"; __Host-botd_refresh=fixture-refresh";
 globalThis.fetch = async (input, init = {}) => {
     const url = new URL(typeof input === "string" ? input : input.url);
@@ -39,6 +44,30 @@ globalThis.fetch = async (input, init = {}) => {
     const access = headers.get("Authorization");
     calls.push({ path:url.pathname, access });
     assert.equal(url.origin, env.SUPABASE_URL, "No external services may be called");
+    if (url.pathname === "/rest/v1/rpc/academy_recovery_available") return Response.json(recoveryEnabled);
+    if (url.pathname === "/auth/v1/recover") return Response.json({});
+    if (url.pathname === "/auth/v1/verify") {
+        assert.equal(JSON.parse(init.body).type,"recovery");
+        return Response.json({access_token:recoveryPrimary,refresh_token:"fixture-recovery-refresh",user});
+    }
+    if (url.pathname === "/rest/v1/rpc/fenrir_register_recovery") {
+        assert.equal(headers.get("apikey"),env.SUPABASE_SECRET_KEY);
+        assert.deepEqual(JSON.parse(init.body),{p_user:user.id,p_session:recoverySid});
+        recoveryRegistered=true;return Response.json(true);
+    }
+    if (url.pathname === "/rest/v1/rpc/academy_recovery_status") {
+        if(!recoveryRegistered||recoveryConsumed||![recoveryPrimary,recoveryUpgraded].some(t=>access==="Bearer "+t))return Response.json({}, {status:403});
+        return Response.json({required:true,satisfied:access==="Bearer "+recoveryUpgraded,factors:[{id:factor}]});
+    }
+    if (url.pathname === "/rest/v1/rpc/fenrir_begin_recovery_reset") {
+        assert.equal(access,"Bearer "+recoveryUpgraded);
+        recoveryConsumed=true;return Response.json(true);
+    }
+    if (url.pathname === "/auth/v1/user" && init.method==="PUT") {
+        assert.equal(access,"Bearer "+recoveryUpgraded);
+        assert.ok(recoveryConsumed);
+        return resetFailure?Response.json({}, {status:400}):Response.json(user);
+    }
     if (url.pathname === "/auth/v1/user") {
         return Response.json({...user, factors:[{id:factor,factor_type:"totp",status:"verified",friendly_name:"Fixture"}]});
     }
@@ -48,13 +77,13 @@ globalThis.fetch = async (input, init = {}) => {
     if (url.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
         assert.equal(headers.get("apikey"), env.SUPABASE_PUBLISHABLE_KEY);
         if (policyUnavailable) return Response.json({}, {status:503});
-        return Response.json(access==="Bearer "+upgraded ? verified : state);
+        return Response.json([recoveryPrimary,recoveryUpgraded].some(t=>access==="Bearer "+t)?{state:"denied"}:access==="Bearer "+upgraded ? verified : state);
     }
     if (url.pathname === "/auth/v1/factors/"+factor+"/challenge") return Response.json({id:challenge});
     if (url.pathname === "/auth/v1/factors/"+factor+"/verify") {
         assert.equal(JSON.parse(init.body).challenge_id,challenge);
         return verifySuccess
-            ? Response.json({access_token:upgraded,refresh_token:"fixture-upgraded-refresh",expires_in:3600})
+            ? Response.json({access_token:access==="Bearer "+recoveryPrimary?recoveryUpgraded:upgraded,refresh_token:"fixture-upgraded-refresh",expires_in:3600})
             : Response.json({message:"Invalid code"},{status:400});
     }
     if (url.pathname === "/auth/v1/logout") return new Response(null,{status:204});
@@ -168,6 +197,43 @@ try {
     for(const id of ["securityButton","mfaDialog","mfaFactor","mfaCode","mfaSetup","mfaSecret","mfaEnroll","mfaVerify","mfaSignout"]) assert.ok(html.includes('id="'+id+'"'));
     count();
     console.log(passed+" Worker and interface integration checks passed.");
+    passed=0;
+    const endpoint="/api/auth/recovery/";
+    const noOrigin=await request(endpoint+"request","POST",{email:user.email},"","");
+    assert.equal(noOrigin.status,403);assert.equal(calls.length,0);count();
+    recoveryEnabled=false;
+    const disabled=await request(endpoint+"request","POST",{email:user.email},"");
+    assert.equal(disabled.status,503);assert.ok(!calls.some(c=>c.path==="/auth/v1/recover"));count();
+    recoveryEnabled=true;
+    const start=await request(endpoint+"request","POST",{email:user.email},"");
+    assert.equal(start.status,200);count();
+    const email=await request(endpoint+"verify","POST",{email:user.email,code:"12345678"},accountCookie(upgraded));
+    assert.equal(email.status,200);
+    const emailData=await email.json();
+    assert.equal(emailData.satisfied,false);assert.equal(emailData.sessionId,recoverySid);
+    assert.ok(!JSON.stringify(emailData).includes(recoveryPrimary));
+    assert.match(email.headers.get("Set-Cookie"),/__Host-botd_recovery_access=.*HttpOnly/);
+    assert.ok(!email.headers.get("Set-Cookie").includes("__Host-botd_access="));count();
+    const onlyRecovery=await request("/api/account","GET",undefined,recoveryCookie(recoveryPrimary));
+    assert.equal((await onlyRecovery.json()).authenticated,false);count();
+    const adopted=await request("/api/account","GET",undefined,accountCookie(recoveryPrimary));
+    assert.equal((await adopted.json()).authenticated,false);count();
+    const recoveryBinding={accountId:user.id,sessionId:recoverySid};
+    const premature=await request(endpoint+"reset","POST",{...recoveryBinding,password:"fixture long password"},recoveryCookie(recoveryPrimary));
+    assert.equal(premature.status,403);assert.ok(!calls.some(c=>c.path.includes("begin_recovery")));count();
+    const stale=await request(endpoint+"mfa","POST",{...recoveryBinding,sessionId:sid,factorId:factor,code:"123456"},recoveryCookie(recoveryPrimary));
+    assert.equal(stale.status,401);count();
+    const second=await request(endpoint+"mfa","POST",{...recoveryBinding,factorId:factor,code:"123456"},recoveryCookie(recoveryPrimary));
+    assert.equal(second.status,200);assert.equal((await second.json()).satisfied,true);count();
+    const reset=await request(endpoint+"reset","POST",{...recoveryBinding,password:"fixture long password"},recoveryCookie(recoveryUpgraded));
+    assert.equal(reset.status,200);assert.equal((await reset.json()).passwordChanged,true);
+    assert.match(reset.headers.get("Set-Cookie"),/__Host-botd_recovery_access=;.*Max-Age=0/);
+    assert.ok(!reset.headers.get("Set-Cookie").includes("__Host-botd_access="));count();
+    const replay=await request(endpoint+"reset","POST",{...recoveryBinding,password:"fixture long password"},recoveryCookie(recoveryUpgraded));
+    assert.equal(replay.status,403);count();
+    const cancel=await request(endpoint+"cancel","POST",{},accountCookie(upgraded)+"; "+recoveryCookie(recoveryPrimary));
+    assert.equal(cancel.status,200);assert.ok(!cancel.headers.get("Set-Cookie").includes("__Host-botd_access="));count();
+    console.log(passed+" shared recovery Worker boundary checks passed.");
 } finally {
     globalThis.fetch=originalFetch;
     fs.rmSync(temporary,{force:true});
