@@ -147,7 +147,7 @@ const checkEnd=shellSource.indexOf('    deviceEl("devicesButton").addEventListen
 assert.ok(checkStart>=0&&checkEnd>checkStart);
 async function checkDeviceHarness({active=true,loaded=true,ready=true,error=null,response=null,action="status",open=false,allowOffline=true}={}){
   const button={},detail={},frame={style:{visibility:"visible"}},commands=[];
-  const context={account:{user:{id:"owner"},entitlement:{active:true}},deviceState:active?{active:true,editing:true}:null,loadedAppAccountId:loaded?"owner":null,editorReady:ready,deviceBusy:false,deviceRequest:0,elements:{appFrame:frame},deviceClass:()=>"desktop",document:{body:{dataset:{}}},deviceDialog:{open:false,close(){}},api:async()=>{if(error)throw error;return response},setEditorReady:()=>{},postEditorCommand:(type,body)=>commands.push({type,body}),renderDevices:()=>{},deviceEl:id=>id==="devicesButton"?button:detail,TypeError};
+  const context={account:{user:{id:"owner"},entitlement:{active:true}},deviceState:active?{active:true,editing:true}:null,loadedAppAccountId:loaded?"owner":null,editorReady:ready,deviceBusy:false,deviceRequest:0,checkpointRetained:false,checkpointEditor:()=>true,renderCheckpointNotice:()=>{},showOnly:()=>{},unloadProtectedApp:()=>true,elements:{appFrame:frame},deviceClass:()=>"desktop",document:{body:{dataset:{}}},deviceDialog:{open:false,close(){}},api:async()=>{if(error)throw error;return response},setEditorReady:()=>{},postEditorCommand:(type,body)=>commands.push({type,body}),renderDevices:()=>{},deviceEl:id=>id==="devicesButton"?button:detail,TypeError};
   await vm.runInNewContext(shellSource.slice(checkStart,checkEnd)+"\ncheckDevice("+JSON.stringify(action)+",null,"+open+","+allowOffline+");",context,{timeout:1000});
   return {context,button,frame,commands};
 }
