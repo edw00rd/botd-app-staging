@@ -432,6 +432,10 @@ Proprietary software. No source-code license is granted.
       return true;
     }
 
+    // Browsers may suppress unload prompts; this is a last resort, not a guarantee.
+    window.addEventListener("beforeunload",event=>{
+      if(checkpointRetained){event.preventDefault();event.returnValue="";}
+    });
     document.getElementById("checkpointRetry").addEventListener("click", async () => {
       if (!checkpointRetained || !unloadProtectedApp()) return;
       try { await refreshAccount(); } catch (error) { message(error.message,"error"); }
@@ -832,7 +836,7 @@ Proprietary software. No source-code license is granted.
         }
         if (error.code === "mfa_required" || error.code === "authentication_required") {
           elements.appFrame.style.visibility="hidden";
-          checkpointEditor();
+          if(!checkpointEditor())showOnly("authView");
           // A server denial is different from transport failure; preserve
           // local storage but stop granting editing control.
           await refreshAccount().catch(() => {
@@ -1078,6 +1082,7 @@ Proprietary software. No source-code license is granted.
     elements.forgotButton.addEventListener("click", () => {
       // Review clients use the common recovery page; existing deployments
       // retain the original link flow until coordinated rollout.
+      if (checkpointRetained) {renderCheckpointNotice();return;}
       if (account?.mfaEnabled === true) {
         location.assign("/account-recovery");
         return;
@@ -1179,6 +1184,9 @@ Proprietary software. No source-code license is granted.
       setBusy(elements.billingButton, true);
       try {
         const result = await api("/api/billing/portal", { method:"POST", body:{} });
+        if (!unloadProtectedApp()) {
+          showOnly("authView");setBusy(elements.billingButton,false);return;
+        }
         location.assign(result.url);
       } catch (error) {
         message(error.message, "error");
