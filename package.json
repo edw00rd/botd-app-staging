@@ -16,6 +16,6 @@
     "check:cloud": "node scripts/smoke-cloud-playbooks.mjs && node scripts/smoke-cloud-editor.mjs"
   },
   "devDependencies": {
-    "wrangler": "^4.157.0"
+    "wrangler": "4.173.1"
   }
 }
