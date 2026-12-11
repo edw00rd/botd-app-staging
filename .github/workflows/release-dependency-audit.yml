@@ -1,0 +1,49 @@
+name: Release candidate dependency audit (no deployment)
+on:
+  push:
+    branches: [review/shared-identity-auth]
+    paths:
+      - '.github/workflows/release-dependency-audit.yml'
+      - 'package.json'
+      - 'package-lock.json'
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/review/shared-identity-auth'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Inspect exact lockfile and audit before executing package scripts
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          sha256sum package-lock.json
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm audit --json > /tmp/full-audit.json || test "$?" -eq 1
+          npm audit --omit=dev --json > /tmp/runtime-audit.json || test "$?" -eq 1
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          for (const kind of ['full','runtime']) {
+            const report = JSON.parse(fs.readFileSync('/tmp/'+kind+'-audit.json'));
+            if (report.error || !report.metadata?.vulnerabilities) throw Error('Audit unavailable: '+kind);
+            console.log(JSON.stringify({kind,counts:report.metadata.vulnerabilities,findings:report.vulnerabilities}));
+          }
+          NODE
+      - name: Inspect compatible Wrangler version and non-force audit fix proposal
+        run: |
+          set -euo pipefail
+          npm view wrangler version
+          npm audit fix --dry-run --ignore-scripts --json > /tmp/fix.json || test "$?" -eq 1
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const report=JSON.parse(fs.readFileSync('/tmp/fix.json'));
+          console.log(JSON.stringify({fixError:report.error,added:report.added,changed:report.changed,removed:report.removed,audit:report.audit?.metadata?.vulnerabilities,findings:report.audit?.vulnerabilities}));
+          NODE
+          git diff --exit-code -- package.json package-lock.json
