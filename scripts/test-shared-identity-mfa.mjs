@@ -19,8 +19,10 @@ function fixture(overrides = {}) {
     let sticky = false;
     const adapter = createMfaAdapter({
         makeLabel: () => "Fixture authenticator",
-        rpc: async (token, name) => {
-            calls.push({ kind: "rpc", token, name });
+        rpc: async (token, name, body) => {
+            calls.push({ kind: "rpc", token, name, body });
+            if (name === "fenrir_begin_mfa_factor_add") return overrides.begin !== false;
+            if (name === "fenrir_finish_mfa_factor_add") return overrides.finish !== false;
             if (name === "fenrir_confirm_playbook_mfa") {
                 if (overrides.confirm === false) return false;
                 sticky = true;
@@ -102,8 +104,24 @@ export async function runTests() {
         ok(result.id === NEW && result.secret === "FIXTUREONLY");
     });
     await test("fresh AAL2 can add backup", async () => {
-        const { adapter } = fixture({ start: upgraded });
+        const { adapter, calls } = fixture({ start: upgraded });
         ok((await adapter.enroll(session)).id === NEW);
+        ok(calls.some(call => call.name === "fenrir_begin_mfa_factor_add" && call.body.p_factor === NEW && call.token === session.accessToken));
+    });
+    await test("backup setup requires explicit approval", async () => {
+        const { adapter } = fixture({ start: upgraded, begin: false });
+        await denied(() => adapter.enroll(session), "mfa_required");
+    });
+    await test("backup verification consumes exact approval before assurance", async () => {
+        const { adapter, calls } = fixture({ start: upgraded });
+        ok((await adapter.verify(session, NEW, "012345")).access_token === "fixture-upgraded");
+        const finish = calls.findIndex(call => call.name === "fenrir_finish_mfa_factor_add");
+        const assurance = calls.findIndex(call => call.name === "fenrir_playbook_assurance" && call.token === "fixture-upgraded");
+        ok(finish >= 0 && assurance > finish && calls[finish].body.p_factor === NEW);
+    });
+    await test("backup verification cannot succeed without approval completion", async () => {
+        const { adapter } = fixture({ start: upgraded, finish: false });
+        await denied(() => adapter.verify(session, NEW, "012345"), "mfa_required");
     });
     await test("old AAL2 cannot add backup", async () => {
         const { adapter } = fixture({ start: { ...upgraded, fresh: false } });

@@ -337,12 +337,12 @@ function sharedAuthReview(env) {
 }
 
 /** Execute only our two self-scoped identity RPCs with the caller's token. */
-async function identityRpc(env, token, name) {
-  if (!["fenrir_playbook_assurance", "fenrir_confirm_playbook_mfa"].includes(name)) {
+async function identityRpc(env, token, name, body = {}) {
+  if (!["fenrir_playbook_assurance", "fenrir_confirm_playbook_mfa", "fenrir_begin_mfa_factor_add", "fenrir_finish_mfa_factor_add"].includes(name)) {
     throw new AppError(503, "policy_unavailable", "Account security is unavailable.");
   }
   const result = await supabaseAuthRequest(env, "/rest/v1/rpc/" + name, {
-    method: "POST", accessToken: token, body: {},
+    method: "POST", accessToken: token, body,
     allowAuthFailure: true,
   });
   if (!result.response.ok) {
@@ -406,7 +406,7 @@ async function handleMfaRequest(request, env, path) {
 
   const { createMfaAdapter } = await import("./identity-mfa.js");
   const adapter = createMfaAdapter({
-    rpc: (token, name) => identityRpc(env, token, name),
+    rpc: (token, name, body) => identityRpc(env, token, name, body),
     auth: async (token, endpoint, options) => {
       const result = await supabaseAuthRequest(env, "/auth/v1" + endpoint, {
         ...options, accessToken: token, friendlyAuthErrors: true,

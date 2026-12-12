@@ -130,6 +130,13 @@ export function createMfaAdapter({ rpc, auth, makeLabel }) {
             || !data.totp.secret || data.totp.secret.length > 256) {
             throw new IdentityError("provider_unavailable", "Authenticator setup unavailable.");
         }
+        // A protected account must obtain a short-lived, same-session approval
+        // before the setup secret is returned. Provider enrollment alone grants
+        // no trust; failure leaves the new factor unapproved.
+        if (current.assurance.protected
+            && await rpc(session.accessToken, "fenrir_begin_mfa_factor_add", { p_factor: data.id }) !== true) {
+            throw new IdentityError("mfa_required", "Sign in with your existing authenticator before adding a backup.");
+        }
         return { id: data.id, secret: data.totp.secret };
     }
 
@@ -169,6 +176,12 @@ export function createMfaAdapter({ rpc, auth, makeLabel }) {
             user: session.user,
             recovery: false
         };
+        // Finish a previously approved backup before ordinary assurance is
+        // evaluated. A newly verified but unapproved factor remains denied.
+        if (current.assurance.protected && factor.status === "unverified"
+            && await rpc(verified.access_token, "fenrir_finish_mfa_factor_add", { p_factor: factorId }) !== true) {
+            throw new IdentityError("mfa_required", "Backup authenticator approval expired. Sign in again.");
+        }
         const result = await readStatus(newSession);
         if (result.assurance.state !== "verified" || !result.assurance.aal2) {
             throw new IdentityError("mfa_required", "Second-factor verification could not be confirmed.");
