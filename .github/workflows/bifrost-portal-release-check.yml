@@ -1,0 +1,37 @@
+name: Bifrost portal release check (no deployment)
+on:
+  push:
+    branches: [review/bifrost-command-center-release]
+    paths:
+      - 'src/worker.js'
+      - 'public/command-center*'
+      - 'scripts/test-command-center.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'SHA256SUMS.txt'
+      - '.github/workflows/bifrost-portal-release-check.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/review/bifrost-command-center-release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Validate exact reviewed checksums and app behavior
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          npm run check
+      - name: Install exact reviewed dev toolchain
+        run: npm ci
+      - name: Block high or critical known dependency advisories
+        run: npm audit --audit-level=high
+      - name: Dry build staging only
+        run: npm run build:staging

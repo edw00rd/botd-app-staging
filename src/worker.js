@@ -112,6 +112,23 @@ async function routeRequest(request, env, ctx) {
     );
   }
 
+  // Bifröst Command Center is a staging-only navigation/status prototype.
+  // The existing app routes and authentication handlers retain ownership.
+  // Guard the direct asset names too: static assets are otherwise public.
+  let portalPath = path;
+  try { portalPath = normalizePath(decodeURIComponent(path)); } catch { /* Preserve invalid path for normal routing. */ }
+  const commandCenterAssets = {
+    "/command-center": "/command-center.html",
+    "/command-center.html": "/command-center.html",
+    "/command-center.css": "/command-center.css",
+    "/command-center.js": "/command-center.js",
+  };
+  if (Object.hasOwn(commandCenterAssets, portalPath)) {
+    if (isLive(env)) return new Response("Not found", { status: 404 });
+    if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
+    return serveAssetAt(request, env, commandCenterAssets[portalPath], { cache: "no-store" });
+  }
+
   if (path === "/auth/confirm") {
     if (request.method !== "GET") return methodNotAllowed(["GET"]);
     return handleAuthConfirmation(request, env);
@@ -882,7 +899,7 @@ async function serveAssetAt(request, env, assetPath, options = {}) {
 
   if (options.cache === "immutable") {
     headers.set("Cache-Control", "public, max-age=31536000, immutable");
-  } else if (assetPath === "/index.html") {
+  } else if (options.cache === "no-store" || assetPath === "/index.html") {
     headers.set("Cache-Control", "private, no-store, max-age=0");
     headers.set("Pragma", "no-cache");
   } else {
