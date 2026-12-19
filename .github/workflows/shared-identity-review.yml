@@ -1,12 +1,13 @@
 name: Shared identity review (no deployment)
 on:
   push:
-    branches: [review/shared-identity-auth]
+    branches: [review/shared-identity-auth, review/bifrost-command-center-foundation]
     paths:
       - 'src/**'
       - 'private/app-v6.8.html.txt'
       - 'public/index.html'
       - 'public/account-recovery*'
+      - 'public/command-center*'
       - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
@@ -16,7 +17,7 @@ permissions:
   contents: read
 jobs:
   validate:
-    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/review/shared-identity-auth'
+    if: github.repository == 'edw00rd/botd-app-staging' && (github.ref == 'refs/heads/review/shared-identity-auth' || github.ref == 'refs/heads/review/bifrost-command-center-foundation')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

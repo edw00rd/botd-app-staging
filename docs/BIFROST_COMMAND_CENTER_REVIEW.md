@@ -1,0 +1,21 @@
+# Bifröst Command Center: staging foundation, review 1
+Copyright © 2026 FENRIR LLC. All rights reserved.
+2026-12-19 | Implemented-not-deployed; no production authorization.
+
+## Decision and scope
+Owner requested the universal Command Center outside Academy, starting with the existing Playbook staging hostname. Start with the additive /command-center entry route; existing / remains Playbook Studio. No new domain, Worker, provider, database, payment flow or paid service. App-owned authoring/sharing/forking remains inside each application. The central portal is not a second editor or separate identity authority.
+
+Baseline: Playbook held review/shared-identity-auth commit e2665a582f08909a93ce54041965c39b21fc1800. Historical accepted live staging reference from the register was V7.1.42 commit 18995cd7d1240a1346fd3c169aa1cdcd1c056f94; not verified as the current active version. Do not deploy the entire held review baseline as a side effect of this portal. No Academy deployment or data changes. AC-AUTH-05 remains open.
+
+## Implemented contract
+- Staging-only static HTML, CSS and module; route and direct asset requests deny production, reject mutation methods, and are no-store. Existing root and API handlers remain unchanged. Browser and direct endpoint controls still belong to their owning apps.
+- Public site, Academy and Playbook links have fixed destinations. Each app keeps its current session/authorization. The explicit Check sign-in control reads the existing same-origin /api/auth/session response; it can use the existing provider refresh behavior, but does not implement a new login, role, credential, billing, or device flow. Status only; no personal fields rendered, no persistent storage, polling, or cross-origin token transfer. Stale navigation responses discarded.
+- The prototype marks canonical identity, family, roles, security, licensing and privacy as not connected. No real family fixtures, fabricated trust graph, claimed MFA assurance, entitlement assignment or fake account linking. The portal is not shared SSO and does not resolve canonical actor/subject IDs yet.
+- Read-only presentation and route change only; no R3 database or provider policy mutation. Existing R3 gates, provider semantics, privacy checks and real signed-session acceptance remain required before feature activation.
+
+## Evidence
+Local exact manifest baseline retrieved at the above review SHA; all pre-existing manifest entries except intentionally changed Worker matched before edits. Syntax checks passed. Seven new Node tests execute actual Worker routing with synthetic assets and session status adapter with fictional data: staging route/HEAD, direct production denial, verb rejection, environment drift, unchanged root, pending/recovery/unavailable session handling, fixed-origin explicit request, stale-response discard, and UI markers. Full npm run check passed; 30 MFA adapter, 22 shared Worker/interface, 12 recovery Worker and 17 recovery adapter checks passed separately. No real network or child data in tests.
+Local browser smoke attempt could not launch because the Chromium executable is missing; local Wrangler dry-run could not execute because Wrangler is not installed (exit 127). Extend the existing read-only identity-review CI branch allowlist to run the existing checks plus dry-run on this exact review branch; no deployment workflow is changed. Check actual CI result before any release. No provider/browser/phone acceptance claimed.
+
+## Recovery and next action
+No migrations, provider settings, billing changes, release switches, live routes or family data were altered. Reverting this isolated commit removes the portal; the existing accepted deployments are unaffected. Verify current active staging Worker receipt, exact source SHA, review CI and dry-run. Rebase only this additive portal slice if needed onto the verified serving source; do not release unaccepted shared-auth changes. Independently continue the existing bounded Academy actor/subject/guarded session work before connecting the portal to real family relationships. After proper tests/review, deploy the exact approved staging-only artifact and perform owner Safari acceptance. No production deployment, public enrollment, new credentials, or paid infrastructure is authorized by this document.

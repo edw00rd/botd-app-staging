@@ -116,6 +116,23 @@ async function routeRequest(request, env, ctx) {
     );
   }
 
+  // Bifröst Command Center is a staging-only navigation/status prototype.
+  // The existing app routes and authentication handlers retain ownership.
+  // Guard the direct asset names too: static assets are otherwise public.
+  let portalPath = path;
+  try { portalPath = normalizePath(decodeURIComponent(path)); } catch { /* Preserve invalid path for normal routing. */ }
+  const commandCenterAssets = {
+    "/command-center": "/command-center.html",
+    "/command-center.html": "/command-center.html",
+    "/command-center.css": "/command-center.css",
+    "/command-center.js": "/command-center.js",
+  };
+  if (Object.hasOwn(commandCenterAssets, portalPath)) {
+    if (isLive(env)) return new Response("Not found", { status: 404 });
+    if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
+    return serveAssetAt(request, env, commandCenterAssets[portalPath], { cache: "no-store" });
+  }
+
   if (path === "/account-recovery" && sharedAuthReview(env)) {
     if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
     return serveAssetAt(request, env, "/account-recovery.html", { cache: "no-store" });

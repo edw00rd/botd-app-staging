@@ -1,0 +1,68 @@
+/* Copyright © 2026 FENRIR LLC. All rights reserved. */
+:root {
+  color-scheme: dark;
+  --ink: #edf3ef;
+  --muted: #a8b9bd;
+  --gold: #dac08b;
+  --border: #39505a;
+  --panel: #14252d;
+  --background: #091419;
+  font: 16px/1.55 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--ink); }
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 3px solid #7fe5f0; outline-offset: 4px; }
+.topbar {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: .8rem clamp(1rem, 4vw, 3rem);
+  border-bottom: 1px solid var(--border);
+  background: #101f26;
+}
+.brand { display: flex; align-items: center; gap: .6rem; font-weight: 800; letter-spacing: .08em; margin-right: auto; }
+.brand img { object-fit: contain; }
+.brand small { color: var(--gold); display: block; letter-spacing: .22em; font-size: .68rem; }
+.public-link { color: var(--muted); font-size: .9rem; text-decoration: none; }
+.public-link:hover { text-decoration: underline; }
+.environment { color: #171d22; background: #f6d477; font-size: .68rem; font-weight: 800; padding: .3rem .55rem; border-radius: .28rem; }
+main { max-width: 1120px; padding: 2.2rem clamp(1rem, 4vw, 2rem) 4rem; margin: auto; }
+.hero { background: radial-gradient(ellipse at 85% 0%, #233f45, transparent 62%), #14252d; border: 1px solid var(--border); border-top: 3px solid var(--gold); border-radius: .7rem; padding: clamp(1.2rem, 4vw, 2.6rem); }
+.eyebrow { letter-spacing: .22em; color: var(--gold); font-size: .72rem; font-weight: 750; margin: 0 0 .55rem; }
+h1, h2, h3, p { margin-top: 0; }
+h1 { margin-bottom: .25rem; font-family: Georgia, serif; font-weight: 700; font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.12; }
+.lead { font-size: clamp(1rem, 2vw, 1.22rem); color: var(--muted); }
+.status-box { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: .45rem; background: #0c181d; }
+.status-box h2 { font-size: .95rem; margin-bottom: .2rem; color: var(--gold); }
+.status-box p { margin: 0; font-size: .9rem; }
+button { appearance: none; cursor: pointer; background: #c7ab75; color: #131a1c; border: 1px solid #e2cda3; border-radius: .35rem; font: 740 .9rem/1.1 system-ui, sans-serif; padding: .9rem 1.05rem; min-height: 44px; flex: 0 0 auto; }
+button:disabled { cursor: wait; opacity: .65; }
+.notice { color: var(--muted); font-size: .8rem; margin: .85rem 0 0; }
+.section-title { font: 750 1.25rem/1.3 system-ui, sans-serif; margin: 2.1rem 0 .75rem; }
+.app-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .9rem; }
+.app-card { display: flex; flex-direction: column; min-height: 198px; text-decoration: none; padding: 1.35rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--panel); transition: border-color .15s ease, transform .15s ease; }
+.app-card:hover { border-color: var(--gold); transform: translateY(-2px); }
+.academy { border-top: 3px solid #5cbdc8; }
+.playbook { border-top: 3px solid #ac9ad4; }
+.app-type { color: var(--gold); font-size: .67rem; font-weight: 800; letter-spacing: .1em; }
+.app-card h3 { font: 700 1.65rem/1.2 Georgia, serif; margin: .65rem 0 .4rem; }
+.app-card p { color: var(--muted); font-size: .94rem; margin: 0 0 1rem; }
+.app-action { color: #d6e7e9; font-weight: 750; margin-top: auto; }
+.pending { font-size: .72rem; font-weight: 600; color: var(--muted); display: inline-block; margin-left: .45rem; }
+.account-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: .7rem; }
+.account-grid article { padding: 1rem; border-radius: .4rem; border: 1px solid #293e47; background: #102027; }
+.account-grid h3 { font-size: .94rem; margin-bottom: .3rem; }
+.account-grid p { font-size: .82rem; color: var(--muted); margin: 0; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: 1.3rem clamp(1rem,4vw,3rem); border-top: 1px solid var(--border); color: var(--muted); font-size: .76rem; }
+@media (max-width: 620px) {
+  main { padding-top: 1.1rem; }
+  .brand { gap: .4rem; }
+  .topbar { gap: .6rem; }
+  .brand img { width: 38px; height: 38px; }
+  .status-box { align-items: stretch; flex-direction: column; }
+  .app-grid { grid-template-columns: 1fr; }
+  .account-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (prefers-reduced-motion: reduce) { .app-card { transition: none; } .app-card:hover { transform: none; } }
