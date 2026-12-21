@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { test } from "node:test";
-import { sessionMessage, attachSessionCheck } from "../public/command-center.js";
+import { sessionMessage, sessionPresentation, attachSessionCheck } from "../public/command-center.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const workerFile = path.join(root, "src", ".command-center-test-" + process.pid + ".mjs");
@@ -136,4 +136,78 @@ test("static portal has fixed app links, no credential form, and explicit connec
   assert.match(html, /does not yet unify/);
   assert.match(html, /Not connected/);
   assert.doesNotMatch(html, /<form\b|type="password"|<input\b/i);
+});
+
+test("actual existing Worker session shapes establish Playbook observation only", () => {
+  const privateUser = { id: "mock-id", email: "private@example.invalid", role: "admin" };
+  assert.equal(sessionPresentation({ ok: true, authenticated: false }).state, "signed-out");
+  const recognized = sessionPresentation({ ok: true, authenticated: true, user: privateUser, recovery: false });
+  assert.equal(recognized.state, "recognized");
+  assert.match(recognized.label, /Playbook/);
+  assert.doesNotMatch(JSON.stringify(recognized), /mock-id|private@example|admin/);
+  assert.equal(sessionPresentation({ ok: true, authenticated: true, user: privateUser, recovery: true }).state, "recovery");
+  assert.equal(sessionPresentation({ ok: true, authenticated: true, user: privateUser, mfaPending: true }).state, "mfa-pending");
+  for (const bad of [
+    { ok: true, authenticated: false, recovery: true },
+    { ok: true, authenticated: false, mfaPending: true },
+    { ok: true, authenticated: true, user: privateUser, recovery: "false" },
+    { ok: true, authenticated: true, user: privateUser, mfaEnabled: 1 },
+    { ok: true, authenticated: true, user: { id: " " } },
+    { ok: true, authenticated: true, recovery: true }
+  ]) assert.equal(sessionPresentation(bad).state, "unavailable");
+});
+
+test("background navigation clears status and old response cannot overwrite a newer check", async () => {
+  const events = {}, requests = [];
+  const button = { disabled: false, addEventListener(name, cb) { events[name] = cb; } };
+  const label = { textContent: "", dataset: {} }, status = { textContent: "" };
+  const document = {
+    visibilityState: "visible",
+    getElementById(id) { return { "check-session": button, "session-label": label, "session-status": status }[id]; },
+    addEventListener(name, cb) { events[name] = cb; }
+  };
+  const window = { addEventListener(name, cb) { events[name] = cb; } };
+  attachSessionCheck(document, () => new Promise(resolve => requests.push(resolve)), window);
+  const old = events.click();
+  assert.equal(label.dataset.state, "checking");
+  document.visibilityState = "hidden";
+  events.visibilitychange();
+  assert.equal(label.dataset.state, "unchecked");
+  document.visibilityState = "visible";
+  const current = events.click();
+  requests[1](Response.json({ ok: true, authenticated: false }));
+  await current;
+  requests[0](Response.json({ ok: true, authenticated: true, user: { id: "old" } }));
+  await old;
+  assert.equal(label.dataset.state, "signed-out");
+  assert.equal(button.disabled, false);
+});
+
+test("portal keeps Academy independent and identity connection pending", async () => {
+  const html = await fs.readFile(path.join(root, "public/command-center.html"), "utf8");
+  assert.match(html, /Sign-in managed by Academy/);
+  assert.match(html, /Uses the sign-in on this site/);
+  assert.match(html, /Connection pending/);
+  assert.match(html, /bifrost-cc-review\.2/);
+});
+
+test("failed session check leaves only a fixed status and retry available", async () => {
+  let click;
+  const button = { disabled: false, addEventListener(name, cb) { click = cb; } };
+  const label = { textContent: "", dataset: {} }, status = { textContent: "" };
+  const document = {
+    getElementById(id) { return { "check-session": button, "session-label": label, "session-status": status }[id]; }
+  };
+  let fail = true;
+  attachSessionCheck(document, async () => {
+    if (fail) throw new Error("sensitive mock diagnostic");
+    return Response.json({ ok: true, authenticated: true, user: { id: "mock" } });
+  }, { addEventListener() {} });
+  await click();
+  assert.equal(label.dataset.state, "unavailable");
+  assert.doesNotMatch(status.textContent, /sensitive mock diagnostic/);
+  assert.equal(button.disabled, false);
+  fail = false;
+  await click();
+  assert.equal(label.dataset.state, "recognized");
 });

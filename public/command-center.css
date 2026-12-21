@@ -66,3 +66,10 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .7
   .account-grid { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .app-card { transition: none; } .app-card:hover { transform: none; } }
+
+/* Status describes an observation of the existing Playbook session only. */
+.session-label { display: inline-block; font-size: .72rem; font-weight: 700; color: var(--muted); border: 1px solid var(--border); border-radius: .3rem; padding: .2rem .45rem; margin: .35rem 0 .5rem; }
+.session-label[data-state="recognized"] { color: #9ae3d3; }
+.session-label[data-state="recovery"], .session-label[data-state="mfa-pending"] { color: #f6d477; }
+.app-status { font-size: .75rem; color: var(--muted); margin: auto 0 .55rem; }
+.app-status + .app-action { margin-top: 0; }
