@@ -32,6 +32,7 @@ const env = {
 const pending = {state:"mfa_pending",required:true,protected:true,aal2:false,fresh:true,enrollment_allowed:false};
 const verified = {...pending,state:"verified",aal2:true};
 let state = pending, policyUnavailable = false, calls = [], verifySuccess = true;
+let signInFailure = false, mismatchedUser = false, sessionUnavailable = false;
 let recoveryEnabled=true, recoveryRegistered=false, recoveryConsumed=false, resetFailure=false;
 const recoverySid="11111111-1111-4111-8111-111111111115";
 const recoveryToken=aal=>"x."+Buffer.from(JSON.stringify({session_id:recoverySid,aal})).toString("base64url")+".x";
@@ -69,9 +70,15 @@ globalThis.fetch = async (input, init = {}) => {
         return resetFailure?Response.json({}, {status:400}):Response.json(user);
     }
     if (url.pathname === "/auth/v1/user") {
+        if (sessionUnavailable) return Response.json({}, {status:503});
+        if (mismatchedUser) return Response.json({...user,id:"22222222-2222-4222-8222-222222222222"});
         return Response.json({...user, factors:[{id:factor,factor_type:"totp",status:"verified",friendly_name:"Fixture"}]});
     }
+    if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type")==="refresh_token") {
+        return Response.json({}, {status:401});
+    }
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type")==="password") {
+        if (signInFailure) return Response.json({msg:"Invalid login credentials"}, {status:400});
         return Response.json({access_token:primary,refresh_token:"fixture-refresh",expires_in:3600,user});
     }
     if (url.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
@@ -234,6 +241,78 @@ try {
     const cancel=await request(endpoint+"cancel","POST",{},accountCookie(upgraded)+"; "+recoveryCookie(recoveryPrimary));
     assert.equal(cancel.status,200);assert.ok(!cancel.headers.get("Set-Cookie").includes("__Host-botd_access="));count();
     console.log(passed+" shared recovery Worker boundary checks passed.");
+    passed=0;
+    const door="/api/bifrost/front-door";
+    const doorEnv={...env,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"1"};
+    const credentials={email:user.email,password:"fixture-password"};
+    for(const settings of [env,{...doorEnv,FENRIR_SHARED_AUTH_REVIEW:"0"},{...doorEnv,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"0"}]){
+        const status=await request(door,"GET",undefined,"",env.APP_URL,settings);
+        assert.deepEqual(await status.json(),{ok:true,state:"disabled"});
+        assert.equal((await request(door,"POST",credentials,"",env.APP_URL,settings)).status,404);
+        assert.equal(calls.length,0);count();
+    }
+    const production={...env,ENVIRONMENT:"production",APP_URL:"https://app.botdhockey.com",SUPABASE_URL:"https://stcobnlzdbkoakgvfaez.supabase.co",FENRIR_SHARED_AUTH_REVIEW:"0",FENRIR_BIFROST_FRONT_DOOR_REVIEW:"1"};
+    assert.equal((await request(door,"GET",undefined,"",production.APP_URL,production)).status,404);
+    assert.equal((await request(door,"POST",credentials,"",production.APP_URL,production)).status,404);
+    assert.equal(calls.length,0);count();
+    for(const origin of ["","https://academy.botdhockey.com","https://untrusted.invalid"]){
+        assert.equal((await request(door,"POST",credentials,"",origin,doorEnv)).status,403);
+        assert.equal(calls.length,0);count();
+    }
+    for(const cookie of [accountCookie(primary),accountCookie(upgraded),recoveryCookie(recoveryPrimary),"__Host-botd_recovery="+user.id]){
+        const response=await request(door,"POST",credentials,cookie,env.APP_URL,doorEnv);
+        assert.equal(response.status,409);assert.equal(calls.length,0);
+        assert.ok(!response.headers.has("Set-Cookie"));count();
+    }
+    const signedOut=await request(door,"GET",undefined,"",env.APP_URL,doorEnv);
+    assert.deepEqual(await signedOut.json(),{ok:true,state:"signed-out"});assert.equal(calls.length,0);
+    assert.match(signedOut.headers.get("Cache-Control"),/no-store/);count();
+    for(const [cookie,expected] of [[accountCookie(primary),"mfa-pending"],[accountCookie(upgraded),"verified"],
+        [recoveryCookie(recoveryPrimary),"recovery"],[accountCookie(recoveryPrimary),"denied"]]){
+        const result=await request(door,"GET",undefined,cookie,env.APP_URL,doorEnv);
+        assert.deepEqual(await result.json(),{ok:true,state:expected});
+        assert.ok(!calls.some(c=>/entitlements|subscriptions|billing_customers/.test(c.path)));count();
+    }
+    state={state:"denied"};
+    const forbidden=await request(door,"POST",credentials,"",env.APP_URL,doorEnv);
+    assert.equal(forbidden.status,403);assert.ok(!forbidden.headers.has("Set-Cookie"));count();
+    state=pending;
+    const entered=await request(door,"POST",credentials,"",env.APP_URL,doorEnv);
+    assert.equal(entered.status,200);assert.deepEqual(Object.keys(await entered.json()).sort(),["message","mfaPending","ok"]);
+    assert.match(entered.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax/);
+    assert.doesNotMatch(entered.headers.get("Set-Cookie"),/Domain=/i);
+    assert.equal(calls.filter(c=>c.path==="/auth/v1/token").length,1);
+    assert.ok(!calls.some(c=>/entitlements|subscriptions|billing_customers/.test(c.path)));count();
+    policyUnavailable=true;
+    const stopped=await request(door,"POST",credentials,"",env.APP_URL,doorEnv);
+    assert.equal(stopped.status,503);assert.ok(!stopped.headers.has("Set-Cookie"));count();
+    const noStatus=await request(door,"GET",undefined,accountCookie(primary),env.APP_URL,doorEnv);
+    assert.equal(noStatus.status,503);count();
+    policyUnavailable=false;
+    const formPost=await request(door,"POST",undefined,"",env.APP_URL,doorEnv);
+    assert.equal(formPost.status,415);assert.equal(calls.length,0);count();
+    signInFailure=true;
+    const badPassword=await request(door,"POST",credentials,"",env.APP_URL,doorEnv);
+    assert.equal(badPassword.status,401);assert.ok(!badPassword.headers.has("Set-Cookie"));count();
+    signInFailure=false;
+    mismatchedUser=true;
+    const wrongUser=await request(door,"POST",credentials,"",env.APP_URL,doorEnv);
+    assert.equal(wrongUser.status,401);assert.ok(!wrongUser.headers.has("Set-Cookie"));count();
+    mismatchedUser=false;
+    sessionUnavailable=true;
+    const unknown=await request(door,"GET",undefined,accountCookie(primary),env.APP_URL,doorEnv);
+    assert.deepEqual(await unknown.json(),{ok:true,state:"session-unavailable"});
+    assert.ok(!unknown.headers.has("Set-Cookie"));count();
+    sessionUnavailable=false;
+    state={state:"verified",required:false,protected:false,aal2:false,fresh:true,enrollment_allowed:true};
+    const ordinary=await request(door,"POST",{...credentials,role:"admin"},"",env.APP_URL,doorEnv);
+    assert.equal(ordinary.status,200);assert.equal((await ordinary.json()).mfaPending,false);
+    assert.ok(!calls.some(c=>/entitlements|subscriptions|billing_customers/.test(c.path)));count();
+    const ordinaryStatus=await request(door,"GET",undefined,accountCookie(primary),env.APP_URL,doorEnv);
+    assert.deepEqual(await ordinaryStatus.json(),{ok:true,state:"verified"});count();
+    state=pending;
+    console.log(passed+" Bifröst front-door Worker boundary checks passed.");
+
 } finally {
     globalThis.fetch=originalFetch;
     fs.rmSync(temporary,{force:true});

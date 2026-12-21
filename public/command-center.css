@@ -66,3 +66,22 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .7
   .account-grid { grid-template-columns: 1fr 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { .app-card { transition: none; } .app-card:hover { transform: none; } }
+
+/* Status describes an observation of the existing Playbook session only. */
+.session-label { display: inline-block; font-size: .72rem; font-weight: 700; color: var(--muted); border: 1px solid var(--border); border-radius: .3rem; padding: .2rem .45rem; margin: .35rem 0 .5rem; }
+.session-label[data-state="recognized"] { color: #9ae3d3; }
+.session-label[data-state="recovery"], .session-label[data-state="mfa-pending"] { color: #f6d477; }
+.app-status { font-size: .75rem; color: var(--muted); margin: auto 0 .55rem; }
+.app-status + .app-action { margin-top: 0; }
+
+/* Credentials are never rendered with account data or kept across navigation. */
+[hidden] { display: none !important; }
+.front-door-form { display: grid; gap: .55rem; margin-top: 1rem; padding: 1rem; background: #0c181d; border: 1px solid var(--border); border-radius: .45rem; }
+.front-door-form h2 { font-size: 1.05rem; color: var(--gold); margin: 0 0 .3rem; }
+.front-door-form label { font-size: .9rem; font-weight: 650; }
+.front-door-form input { min-height: 44px; min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: .35rem; padding: .65rem .7rem; background: #091419; color: var(--ink); font: inherit; }
+.front-door-form input:focus-visible { outline: 3px solid #7fe5f0; outline-offset: 2px; }
+.front-door-form button { margin-top: .4rem; }
+.front-door-form a, .front-door-continue { color: var(--gold); font-weight: 650; }
+.front-door-continue { display: inline-block; margin-top: 1rem; }
+.front-door-error { color: #ffbdac; margin: .85rem 0 0; }

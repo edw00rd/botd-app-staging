@@ -195,6 +195,9 @@ async function routeApiRequest(request, env, ctx, path) {
     case "POST /api/auth/mfa/enroll":
     case "POST /api/auth/mfa/verify":
       return handleMfaRequest(request, env, path);
+    case "GET /api/bifrost/front-door":
+    case "POST /api/bifrost/front-door":
+      return handleBifrostFrontDoor(request, env);
     case "GET /api/auth/session":
       return handleSession(request, env);
     case "POST /api/auth/signup":
@@ -449,6 +452,57 @@ async function handleMfaRequest(request, env, path) {
   const verified = await adapter.verify(session, body.factorId, body.code);
   return jsonResponseWithCookies({ ok: true, message: "Two-step verification complete." }, 200,
     [...sessionCookies(verified), clearRecoveryCookie()]);
+}
+
+/**
+ * Staging-only entry to existing Heimdall assurance and password sign-in.
+ * The separate opt-in prevents a portal UI release from activating auth.
+ * The status response deliberately omits identifiers, roles and app data.
+ * A pending or existing credential must be resolved in the existing app;
+ * the portal never silently switches accounts or interrupts recovery.
+ */
+async function handleBifrostFrontDoor(request, env) {
+  if (isLive(env)) throw new AppError(404, "not_found", "Not found.");
+  const enabled = sharedAuthReview(env) && env.FENRIR_BIFROST_FRONT_DOOR_REVIEW === "1";
+  if (!enabled) {
+    if (request.method === "POST") {
+      throw new AppError(404, "not_found", "Command Center sign-in is not enabled.");
+    }
+    return jsonResponse({ ok: true, state: "disabled" }, 200);
+  }
+
+  // A same-site Academy origin is not the same as the portal origin.
+  // Do not permit a password POST with an absent Origin, either.
+  if (request.method === "POST" && request.headers.get("Origin") !== getAppUrl(env)) {
+    throw new AppError(403, "cross_origin_blocked", "Use Command Center to sign in.");
+  }
+  assertSupabaseAuthConfig(env);
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  const recovering = Boolean(cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]);
+  const hasCredential = Boolean(cookies[ACCESS_COOKIE] || cookies[REFRESH_COOKIE]);
+  if (request.method === "POST") {
+    if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      throw new AppError(415, "json_required", "Use Command Center to sign in.");
+    }
+    if (recovering || hasCredential) {
+      throw new AppError(409, "account_context_exists", "Check or finish the existing session before signing in.");
+    }
+    // Reuse the established provider grant, assurance check and host-only
+    // cookies. No session issuance or MFA implementation in this adapter.
+    return handleSignin(request, env);
+  }
+  if (recovering) return jsonResponse({ ok: true, state: "recovery" }, 200);
+  if (!hasCredential) return jsonResponse({ ok: true, state: "signed-out" }, 200);
+
+  const session = await resolveSession(request, env);
+  if (!session) {
+    // Do not clear an existing credential on an ambiguous provider failure.
+    return jsonResponse({ ok: true, state: "session-unavailable" }, 200);
+  }
+  const assurance = await reviewAssurance(session, env);
+  const state = assurance.state === "verified" ? "verified"
+    : assurance.state === "mfa_pending" ? "mfa-pending" : "denied";
+  return jsonResponseWithCookies({ ok: true, state }, 200, session.cookieHeaders);
 }
 
 async function handleSignin(request, env) {

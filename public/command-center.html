@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <title>Command Center · B.O.T.D. Hockey</title>
   <link rel="icon" href="/botd-logo.webp">
-  <link rel="stylesheet" href="/command-center.css?v=bifrost-cc-review.1">
-  <script type="module" src="/command-center.js?v=bifrost-cc-review.1"></script>
+  <link rel="stylesheet" href="/command-center.css?v=bifrost-front-door-review.1">
+  <script type="module" src="/command-center.js?v=bifrost-front-door-review.1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -26,12 +26,24 @@
       <p class="lead">One identity. Every role in your hockey journey.</p>
       <div class="status-box" aria-labelledby="session-title">
         <div>
-          <h2 id="session-title">Existing B.O.T.D. session</h2>
-          <p id="session-status" role="status" aria-live="polite">Not checked. Check this site's existing sign-in when you're ready.</p>
+          <h2 id="session-title">B.O.T.D. account sign-in</h2>
+          <span id="session-label" class="session-label" data-state="unchecked">Not checked</span>
+          <p id="session-status" role="status" aria-live="polite">Check your existing B.O.T.D. sign-in to begin.</p>
         </div>
         <button id="check-session" type="button">Check sign-in</button>
       </div>
-      <p class="notice">Review prototype · This portal does not yet unify Academy and Playbook sessions, manage identities, or grant permissions.</p>
+      <form id="front-door-form" class="front-door-form" method="post" action="/api/bifrost/front-door" hidden>
+        <h2>Sign in to your existing account</h2>
+        <label for="front-door-email">Email address</label>
+        <input id="front-door-email" type="email" autocomplete="username" required disabled>
+        <label for="front-door-password">Password</label>
+        <input id="front-door-password" type="password" autocomplete="current-password" required disabled>
+        <button id="front-door-submit" type="submit" disabled>Sign in</button>
+        <a href="/account-recovery">Account recovery</a>
+      </form>
+      <p id="front-door-error" role="alert" class="front-door-error" hidden></p>
+      <a id="front-door-continue" class="front-door-continue" href="/" hidden>Continue verification in Playbook Studio</a>
+      <p class="notice">Staging review · This portal does not yet unify Academy and Playbook sessions, manage canonical identities, or grant permissions. Sign-in is available only after Heimdall is enabled.</p>
     </section>
 
     <section aria-labelledby="apps-title">
@@ -41,12 +53,14 @@
           <span class="app-type">ATHLETE DEVELOPMENT</span>
           <h3>Academy</h3>
           <p>Training, challenges, campaigns and progress.</p>
+          <span class="app-status">Sign-in managed by Academy</span>
           <span class="app-action">Open Academy <span aria-hidden="true">↗</span></span>
         </a>
         <a class="app-card playbook" href="/">
           <span class="app-type">COACHING WORKSPACE</span>
           <h3>Playbook Studio</h3>
           <p>Plays, drills, rosters, sharing and forking.</p>
+          <span class="app-status">Uses the sign-in on this site</span>
           <span class="app-action">Open Playbook Studio <span aria-hidden="true">↗</span></span>
         </a>
       </div>
@@ -56,11 +70,11 @@
     <section aria-labelledby="account-title">
       <h2 id="account-title" class="section-title">Account &amp; relationships <span class="pending">Not connected</span></h2>
       <div class="account-grid">
-        <article><h3>My identity</h3><p>Yggdrasil person and profile</p></article>
+        <article><h3>My identity</h3><p>Yggdrasil person and profile. Connection pending.</p></article>
         <article><h3>My family</h3><p>Guardians and athlete relationships</p></article>
         <article><h3>My roles</h3><p>Player, coach and other roles</p></article>
-        <article><h3>Security</h3><p>Devices and account recovery</p></article>
-        <article><h3>Licenses</h3><p>App access and family grants</p></article>
+        <article><h3>Security</h3><p>Heimdall · sign-in protection, devices and recovery</p></article>
+        <article><h3>Licenses</h3><p>Draupnir · app access and family grants</p></article>
         <article><h3>Privacy</h3><p>Consent and data controls</p></article>
       </div>
     </section>
@@ -68,7 +82,7 @@
   </main>
   <footer>
     <span>© 2026 FENRIR LLC. All rights reserved.</span>
-    <span>Review build: bifrost-cc-review.1 · No live payments</span>
+    <span>Review build: bifrost-front-door-review.1 · No live payments</span>
   </footer>
 </body>
 </html>

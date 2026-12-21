@@ -1,72 +1,208 @@
 // Copyright © 2026 FENRIR LLC. All rights reserved.
-// Presentation-only adapter. The existing Worker owns authentication and
-// authorization; this module never creates a session, a role, or an entitlement.
+// Bifröst front door — existing Heimdall password flow, staging review only.
+// The Worker and each application retain authority over protected operations.
 
-const UNAVAILABLE = "Session status unavailable. Open the existing application to check your sign-in.";
+const UNAVAILABLE = {
+  state: "unavailable",
+  label: "Unavailable",
+  message: "Session status unavailable. Open the existing application to check your sign-in."
+};
+const UNCHECKED = {
+  state: "unchecked",
+  label: "Not checked",
+  message: "Not checked. Check this site's existing sign-in when you're ready."
+};
 
 /**
- * Interpret the existing same-origin session response conservatively.
- * Never expose provider IDs, email, session tokens, roles, or family data.
- * A recognized app session is not a claim of cross-app SSO or authority.
+ * Map one same-origin server response to a limited display observation.
+ * The only known current session belongs to this Playbook hostname. No
+ * provider IDs, private fields, roles, authority or cross-app grants are
+ * returned. Unknown or contradictory flags are displayed as unavailable.
  */
-export function sessionMessage(payload) {
-  if (!payload || payload.ok !== true) return UNAVAILABLE;
+export function sessionPresentation(payload) {
+  if (!payload || payload.ok !== true ||
+      typeof payload.authenticated !== "boolean") return { ...UNAVAILABLE };
+  for (const flag of ["recovery", "mfaPending", "mfaEnabled"]) {
+    if (payload[flag] !== undefined && typeof payload[flag] !== "boolean") {
+      return { ...UNAVAILABLE };
+    }
+  }
+  if (!payload.authenticated) {
+    // The held Worker returns authenticated:false for MFA pending.
+    if (payload.mfaPending === true && payload.mfaEnabled === true && !payload.recovery) {
+      return { state: "mfa-pending", label: "Verification pending",
+        message: "Additional verification is required. Open the existing application to continue." };
+    }
+    if (payload.recovery || payload.mfaPending) return { ...UNAVAILABLE };
+    return {
+      state: "signed-out", label: "No session",
+      message: "No active sign-in recognized on this site. Open Playbook Studio to sign in. Academy checks its own session."
+    };
+  }
+  if (!payload.user || typeof payload.user.id !== "string" || !payload.user.id.trim()) {
+    return { ...UNAVAILABLE };
+  }
   if (payload.recovery === true) {
-    return "A recovery session is present. Complete account recovery in the existing application.";
+    return {
+      state: "recovery", label: "Recovery session",
+      message: "A recovery session is present. Complete account recovery in the existing application."
+    };
   }
   if (payload.mfaPending === true) {
-    return "Additional verification is required. Open the existing application to continue.";
+    return {
+      state: "mfa-pending", label: "Verification pending",
+      message: "Additional verification is required. Open the existing application to continue."
+    };
   }
-  if (payload.authenticated === false) {
-    return "No active sign-in recognized on this site. Open Playbook Studio or Academy to sign in there.";
-  }
-  if (payload.authenticated !== true || !payload.user || typeof payload.user.id !== "string" || !payload.user.id) {
-    return UNAVAILABLE;
-  }
-  if (payload.mfaEnabled !== true) {
-    return "Existing application sign-in recognized. Shared identity assurance is not active in this response.";
-  }
-  return "Existing application sign-in recognized. App permissions and family relationships remain managed by each application.";
+  return {
+    state: "recognized", label: "Playbook sign-in recognized",
+    message: payload.mfaEnabled !== true
+      ? "Existing application sign-in recognized. Shared identity assurance is not active in this response."
+      : "Existing application sign-in recognized. App permissions and family relationships remain managed by each application."
+  };
+}
+
+// Preserve the existing message adapter for current consumers and tests.
+export function sessionMessage(payload) {
+  return sessionPresentation(payload).message;
+}
+
+const FRONT_DOOR = "/api/bifrost/front-door";
+const observations = Object.freeze({
+  "signed-out": { label: "Sign in", message: "Use your existing B.O.T.D. account. No new account is needed." },
+  verified: { label: "Sign-in verified", message: "Heimdall accepted this site's session. Your Yggdrasil identity is not yet connected." },
+  "mfa-pending": { label: "Verification required", message: "Complete two-step verification in the existing secure flow, then return here and check sign-in." },
+  recovery: { label: "Recovery in progress", message: "Finish or cancel account recovery before signing in." },
+  denied: { label: "Access not verified", message: "This session cannot enter Command Center. Use the existing account security flow." },
+  "session-unavailable": { label: "Session unavailable", message: "Your existing credentials could not be verified. Use Playbook Studio to resolve the session; saved work is not changed." }
+});
+
+/** Only exact, server-defined states can make the sign-in form available. */
+export function frontDoorPresentation(payload) {
+  if (payload?.ok !== true || typeof payload.state !== "string" || !Object.hasOwn(observations, payload.state)) return { ...UNAVAILABLE };
+  return { ...observations[payload.state], state: payload.state };
 }
 
 /**
- * Check only on an explicit click, using the existing host's HttpOnly session.
- * No custom credential flow, cross-origin requests, persistent client state,
- * background polling or browser-side authority. Discard stale page responses.
+ * Bind the portal to a fixed same-origin endpoint. Never store credentials,
+ * automatically retry sign-in, infer access from a successful POST, or let a
+ * stale page response show authenticated state. The response to GET is a
+ * display observation only, not an authorization grant.
  */
 export function attachSessionCheck(document, fetchSession, window) {
-  const button = document.getElementById("check-session");
-  const status = document.getElementById("session-status");
-  if (!button || !status) return;
+  const get = id => document.getElementById(id);
+  const button = get("check-session"), status = get("session-status"), label = get("session-label");
+  const form = get("front-door-form"), email = get("front-door-email"), password = get("front-door-password");
+  const submit = get("front-door-submit"), error = get("front-door-error"), next = get("front-door-continue");
+  if (![button, status, label, form, email, password, submit, error, next].every(Boolean)) return;
   let generation = 0;
+  let busy = false;
+  let canSignIn = false;
+
+  const display = (observation, enabled = false) => {
+    status.textContent = observation.message;
+    label.textContent = observation.label;
+    label.dataset.state = observation.state;
+    canSignIn = enabled && observation.state === "signed-out";
+    form.hidden = !canSignIn;
+    email.disabled = password.disabled = submit.disabled = !canSignIn || busy;
+    next.hidden = !enabled || !["mfa-pending", "recovery", "denied", "session-unavailable"].includes(observation.state);
+    next.href = observation.state === "recovery" ? "/account-recovery" : "/";
+    next.textContent = observation.state === "recovery" ? "Continue account recovery" : "Continue in Playbook Studio";
+    if (!canSignIn) password.value = "";
+  };
+  const setError = message => {
+    error.hidden = !message;
+    error.textContent = message;
+  };
   const reset = () => {
     generation++;
-    button.disabled = false;
-    status.textContent = "Not checked. Check this site's existing sign-in when you're ready.";
+    email.value = password.value = "";
+    setError("");
+    display(UNCHECKED);
+    button.disabled = busy;
   };
-  window.addEventListener("pagehide", reset);
-  window.addEventListener("pageshow", event => { if (event.persisted) reset(); });
-  button.addEventListener("click", async () => {
-    if (button.disabled) return;
-    const requestGeneration = ++generation;
+  const begin = () => {
+    busy = true;
     button.disabled = true;
-    status.textContent = "Checking existing sign-in…";
+    email.disabled = password.disabled = submit.disabled = true;
+    setError("");
+    return ++generation;
+  };
+  const end = () => {
+    busy = false;
+    button.disabled = false;
+    email.disabled = password.disabled = submit.disabled = !canSignIn;
+  };
+
+  /** Read current status; disabled review retains the existing legacy checker. */
+  async function check(requestGeneration) {
+    display({ state: "checking", label: "Checking", message: "Checking existing sign-in…" });
+    const options = { method: "GET", credentials: "same-origin", cache: "no-store",
+      redirect: "error", headers: { Accept: "application/json" } };
+    const response = await fetchSession(FRONT_DOOR, options);
+    const payload = response.ok ? await response.json() : null;
+    if (generation !== requestGeneration) return;
+    if (payload?.ok === true && payload.state === "disabled") {
+      const legacy = await fetchSession("/api/auth/session", options);
+      const data = legacy.ok ? await legacy.json() : null;
+      if (generation === requestGeneration) display(sessionPresentation(data));
+      return;
+    }
+    display(frontDoorPresentation(payload), true);
+  }
+
+  button.addEventListener("click", async () => {
+    if (busy) return;
+    const current = begin();
     try {
-      const response = await fetchSession("/api/auth/session", {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-        redirect: "error",
-        headers: { Accept: "application/json" },
-      });
-      const payload = response.ok ? await response.json() : null;
-      if (generation === requestGeneration) status.textContent = sessionMessage(payload);
+      await check(current);
     } catch {
-      if (generation === requestGeneration) status.textContent = UNAVAILABLE;
+      if (generation === current) display(UNAVAILABLE);
     } finally {
-      if (generation === requestGeneration) button.disabled = false;
+      end();
     }
   });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (busy || !canSignIn) return;
+    const credentials = JSON.stringify({ email: email.value, password: password.value });
+    const current = begin();
+    // Remove the visible credential before awaiting the request. The values
+    // are held only in this request body, never in browser storage or a URL.
+    password.value = "";
+    form.hidden = true;
+    canSignIn = false;
+    display({ state: "checking", label: "Signing in", message: "Checking your account with Heimdall…" });
+    try {
+      const response = await fetchSession(FRONT_DOOR, {
+        method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: credentials
+      });
+      if (generation !== current) return;
+      // A lost or conflicting response is never retried automatically.
+      // Check the cookie/session outcome, regardless of HTTP success.
+      await check(current);
+      if (generation === current && !response.ok) {
+        setError(response.status === 429 ? "Too many attempts. Wait before trying again."
+          : "Sign-in did not complete. Check the session status before trying again.");
+      }
+    } catch {
+      if (generation === current) {
+        display(UNAVAILABLE);
+        setError("Sign-in outcome is uncertain. Check sign-in before trying again.");
+      }
+    } finally {
+      end();
+    }
+  });
+  window.addEventListener("pagehide", reset);
+  window.addEventListener("pageshow", event => { if (event.persisted) reset(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") reset();
+  });
+  reset();
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
