@@ -95,6 +95,7 @@ export function attachSessionCheck(document, fetchSession, window) {
   const form = get("front-door-form"), email = get("front-door-email"), password = get("front-door-password");
   const submit = get("front-door-submit"), error = get("front-door-error"), next = get("front-door-continue");
   if (![button, status, label, form, email, password, submit, error, next].every(Boolean)) return;
+  const enter = get("enter-saikujo");
   let generation = 0;
   let busy = false;
   let canSignIn = false;
@@ -109,6 +110,7 @@ export function attachSessionCheck(document, fetchSession, window) {
     next.hidden = !enabled || !["mfa-pending", "recovery", "denied", "session-unavailable"].includes(observation.state);
     next.href = observation.state === "recovery" ? "/account-recovery" : "/";
     next.textContent = observation.state === "recovery" ? "Continue account recovery" : "Continue in Playbook Studio";
+    if (enter) enter.hidden = !enabled || observation.state !== "verified";
     if (!canSignIn) password.value = "";
   };
   const setError = message => {
@@ -144,15 +146,24 @@ export function attachSessionCheck(document, fetchSession, window) {
     const payload = response.ok ? await response.json() : null;
     if (generation !== requestGeneration) return;
     if (payload?.ok === true && payload.state === "disabled") {
+      if (enter) {
+        display({ state: "disabled", label: "Unavailable", message: "Heimdall is not enabled." });
+        return;
+      }
       const legacy = await fetchSession("/api/auth/session", options);
       const data = legacy.ok ? await legacy.json() : null;
       if (generation === requestGeneration) display(sessionPresentation(data));
       return;
     }
     display(frontDoorPresentation(payload), true);
+    // Dedicated Heimdall only: fresh server observation, then a second
+    // server-side gate at Saikujō. The legacy portal retains manual checks.
+    if (enter && payload?.ok === true && payload.state === "verified") {
+      window.location.replace("/saikujo");
+    }
   }
 
-  button.addEventListener("click", async () => {
+  async function checkCurrent() {
     if (busy) return;
     const current = begin();
     try {
@@ -162,7 +173,8 @@ export function attachSessionCheck(document, fetchSession, window) {
     } finally {
       end();
     }
-  });
+  }
+  button.addEventListener("click", checkCurrent);
   form.addEventListener("submit", async event => {
     event.preventDefault();
     if (busy || !canSignIn) return;
@@ -198,13 +210,53 @@ export function attachSessionCheck(document, fetchSession, window) {
     }
   });
   window.addEventListener("pagehide", reset);
-  window.addEventListener("pageshow", event => { if (event.persisted) reset(); });
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) {
+      reset();
+      if (enter) void checkCurrent();
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") reset();
   });
   reset();
+  if (enter) void checkCurrent();
+}
+
+/** Use the existing sign-out endpoint; never fabricate successful logout. */
+export function attachSaikujo(document, fetchSession, window) {
+  const button = document.getElementById("saikujo-signout");
+  const status = document.getElementById("saikujo-status");
+  if (!button || !status) return;
+  let busy = false;
+  button.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    status.textContent = "Signing out…";
+    try {
+      const response = await fetchSession("/api/auth/signout", {
+        method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+        headers: { Accept: "application/json", "Content-Type": "application/json" }, body: "{}"
+      });
+      const payload = response.ok ? await response.json() : null;
+      if (payload?.ok !== true) throw new Error("Sign-out not confirmed");
+      window.location.replace("/heimdall");
+    } catch {
+      status.textContent = "Sign-out could not be confirmed. Try again.";
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  });
+  // The page contains no personal data, but a restored document must still
+  // re-enter the Worker gate rather than display a stale authenticated shell.
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) window.location.replace("/saikujo");
+  });
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
   attachSessionCheck(document, window.fetch.bind(window), window);
+  attachSaikujo(document, window.fetch.bind(window), window);
 }

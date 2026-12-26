@@ -1,0 +1,205 @@
+// Copyright © 2026 FENRIR LLC. All rights reserved.
+// Synthetic requests to the actual Worker and browser adapter; no remote calls.
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import { test } from "node:test";
+import { attachSessionCheck, attachSaikujo } from "../public/command-center.js";
+
+const source = new URL("../src/worker.js", import.meta.url);
+const fixtureModule = new URL("../src/.heimdall-test-" + process.pid + ".mjs", import.meta.url);
+await fs.writeFile(fixtureModule, (await fs.readFile(source, "utf8"))
+  .replace(/^import APP_HTML from .*?;\s*/, 'const APP_HTML = "<body>synthetic</body>";\n'));
+const { default: worker } = await import(fixtureModule.href);
+await fs.unlink(fixtureModule);
+
+const app = "https://staging.botdhockey.com";
+const database = "https://dolbsnodupgppvwnnlgd.supabase.co";
+const user = { id: "12345678-1234-4234-8234-123456789abc", email: "fixture@example.invalid" };
+const good = { state: "verified", required: false, protected: false, aal2: false, fresh: true, enrollment_allowed: true };
+const pending = { ...good, state: "mfa_pending", required: true, protected: true, enrollment_allowed: false };
+const access = "__Host-botd_access=fixture-access";
+const refresh = "__Host-botd_refresh=fixture-refresh";
+const env = {
+  ENVIRONMENT: "staging", APP_URL: app, SUPABASE_URL: database,
+  SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_only_not_real",
+  FENRIR_SHARED_AUTH_REVIEW: "1", FENRIR_BIFROST_FRONT_DOOR_REVIEW: "1",
+  ASSETS: { fetch() { throw Error("Heimdall pages must not be public assets"); } }
+};
+const route = (path, { method="GET", cookie="", config=env, headers={}, body } = {}) =>
+  worker.fetch(new Request(config.APP_URL + path, {
+    method, headers:{ ...(cookie ? { Cookie:cookie } : {}), ...headers }, body
+  }), config, {});
+
+/** Replace network for one serial test. Unexpected calls fail, never fall back. */
+async function withProvider(callback, options={}) {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init={}) => {
+    const u = new URL(url); assert.equal(u.origin, database);
+    calls.push(u.pathname + u.search);
+    if (u.pathname === "/auth/v1/token" && u.search.includes("grant_type=")) {
+      return Response.json({ user, access_token: "fixture-rotated-access", refresh_token: "fixture-rotated-refresh", expires_in: 3600 });
+    }
+    if (u.pathname === "/auth/v1/user") {
+      return options.invalid ? Response.json({}, {status:401}) : Response.json(user);
+    }
+    if (u.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
+      return options.unavailable ? Response.json({}, {status:503}) : Response.json(options.assurance ?? good);
+    }
+    if (u.pathname === "/auth/v1/logout") return new Response(null, {status:204});
+    throw Error("Unexpected fixture request: " + u.pathname);
+  };
+  try { await callback(calls); } finally { globalThis.fetch = original; }
+}
+
+test("both feature flags required; production pages and encoded aliases cannot enter", async () => {
+  const production = { ...env, ENVIRONMENT:"production", APP_URL:"https://app.botdhockey.com",
+    SUPABASE_URL:"https://stcobnlzdbkoakgvfaez.supabase.co", FENRIR_SHARED_AUTH_REVIEW:"0" };
+  for (const config of [production, {...env,FENRIR_SHARED_AUTH_REVIEW:"0"}, {...env,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"0"}]) {
+    for (const path of ["/heimdall","/heimdall.html","/heimdall/","/saikujo","/saikujo.html","/saik%75jo.html","//saikujo/"]) {
+      assert.equal((await route(path,{config})).status,404,path);
+    }
+  }
+});
+
+test("gate is public only in review, no-store, credential inputs disabled until fresh status", async () => {
+  const r=await route("/heimdall");
+  assert.equal(r.status,200); assert.match(r.headers.get("Cache-Control"),/no-store/);
+  const html=await r.text(); assert.match(html,/Heimdall/);
+  assert.match(html,/id="enter-saikujo"[^>]+hidden/);
+  for (const [input] of html.matchAll(/<input\b[^>]+>/g)) {
+    assert.match(input,/disabled/); assert.doesNotMatch(input,/\sname=/);
+  }
+  assert.equal((await route("/heimdall",{method:"POST"})).status,405);
+});
+
+test("signed-out, ordinary-recovery and shared-recovery requests cannot access workshop", async () => {
+  await withProvider(async calls => {
+    for (const cookie of ["", "__Host-botd_recovery=fixture", access+"; __Host-botd_recovery_access=fixture"]) {
+      for (const path of ["/saikujo","/saikujo.html","/saik%75jo/"]) {
+        for (const method of ["GET","HEAD"]) {
+          const r=await route(path,{cookie,method});
+          assert.equal(r.status,303); assert.equal(r.headers.get("Location"),"/heimdall");
+          assert.match(r.headers.get("Cache-Control"),/no-store/);
+          assert.equal(await r.text(),"");
+        }
+      }
+    }
+    assert.equal(calls.length,0);
+  });
+});
+
+test("verified session enters on GET and HEAD; no user data, role or entitlement is rendered", async () => {
+  await withProvider(async calls => {
+    const r=await route("/saikujo",{cookie:access});
+    assert.equal(r.status,200); assert.match(r.headers.get("Cache-Control"),/no-store/);
+    const html=await r.text(); assert.match(html,/Welcome to your Saikujō/);
+    assert.match(html,/Training access not connected/);
+    for (const secret of [user.id,user.email,"fixture-access"]) assert.ok(!html.includes(secret));
+    const head=await route("/saikujo.html",{cookie:access,method:"HEAD"});
+    assert.equal(head.status,200); assert.equal(await head.text(),"");
+    assert.equal(calls.filter(c=>c.includes("fenrir_playbook_assurance")).length,2);
+    assert.equal((await route("/saikujo",{cookie:access,method:"POST"})).status,405);
+  });
+});
+
+test("MFA pending, denied, unavailable and malformed policy all fail closed", async () => {
+  for (const options of [{assurance:pending},{assurance:{state:"denied"}},{unavailable:true},{assurance:{state:"verified"}}]) {
+    await withProvider(async () => {
+      const r=await route("/saikujo",{cookie:access});
+      assert.ok([303,503].includes(r.status),String(r.status));
+      assert.doesNotMatch(await r.text(),/Welcome to your Saikujō/);
+    },options);
+  }
+});
+
+test("invalid access cookie cannot enter; refresh retains both rotated secure cookies", async () => {
+  await withProvider(async () => {
+    const expired=await route("/saikujo",{cookie:access});
+    assert.equal(expired.status,303);
+    const rotated=await route("/saikujo",{cookie:refresh});
+    assert.equal(rotated.status,200);
+    const cookies=rotated.headers.getSetCookie();
+    assert.equal(cookies.length,2);
+    for (const c of cookies) {
+      assert.match(c,/fixture-rotated-/); assert.match(c,/Secure; HttpOnly; SameSite=Lax/);
+    }
+  }, {invalid:true});
+});
+
+test("pending refresh returns rotated cookies but never the workshop", async () => {
+  await withProvider(async () => {
+    const r=await route("/saikujo",{cookie:refresh});
+    assert.equal(r.status,303); assert.equal(r.headers.getSetCookie().length,2);
+    assert.equal(r.headers.get("Location"),"/heimdall");
+  }, {assurance:pending});
+});
+
+test("actual login adapter rejects missing or foreign Origin and existing credentials", async () => {
+  await withProvider(async calls => {
+    const data={method:"POST",body:JSON.stringify({email:"fixture@example.invalid",password:"fixture-not-a-real-password"})};
+    for (const origin of ["", "https://academy.botdhockey.com"]) {
+      const headers={"Content-Type":"application/json",...(origin?{Origin:origin}:{})};
+      assert.equal((await route("/api/bifrost/front-door",{...data,headers})).status,403);
+    }
+    assert.equal((await route("/api/bifrost/front-door",{...data,headers:{"Content-Type":"application/json",Origin:app},cookie:access})).status,409);
+    assert.equal(calls.length,0);
+  });
+});
+
+test("synthetic login then fresh provider status and actual protected navigation", async () => {
+  await withProvider(async calls => {
+    const r=await route("/api/bifrost/front-door",{method:"POST",headers:{Origin:app,"Content-Type":"application/json"},
+      body:JSON.stringify({email:"fixture@example.invalid",password:"fixture-not-a-real-password"})});
+    assert.equal(r.status,200);
+    const cookie=r.headers.getSetCookie().slice(0,2).map(c=>c.split(";")[0]).join("; ");
+    const status=await route("/api/bifrost/front-door",{cookie});
+    assert.deepEqual(await status.json(),{ok:true,state:"verified"});
+    assert.equal((await route("/saikujo",{cookie})).status,200);
+    assert.equal(calls.filter(c=>c.includes("fenrir_playbook_assurance")).length,3);
+  });
+});
+
+function ui(ids, attach, fetcher) {
+  const events={}, elements={}, destinations=[];
+  for (const id of ids) elements[id]={value:"",dataset:{},addEventListener(n,fn){events[id+":"+n]=fn;}};
+  const doc={getElementById:id=>elements[id],addEventListener(n,fn){events[n]=fn;}};
+  const win={addEventListener(n,fn){events[n]=fn;},location:{replace:p=>destinations.push(p)}};
+  attach(doc,fetcher,win);
+  return {events,elements,destinations};
+}
+const gateIds=["check-session","session-status","session-label","front-door-form","front-door-email",
+  "front-door-password","front-door-submit","front-door-error","front-door-continue","enter-saikujo"];
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+
+test("Heimdall automatically checks and enters only on exact verified status", async () => {
+  for (const state of ["verified","signed-out","denied","mfa-pending","recovery","disabled","session-unavailable","unknown"]) {
+    let calls=0;
+    const a=ui(gateIds,attachSessionCheck,async ()=>{calls++;return Response.json({ok:true,state});});
+    await settle();
+    assert.equal(calls,1); assert.deepEqual(a.destinations,state==="verified"?["/saikujo"]:[]);
+    assert.equal(a.elements["enter-saikujo"].hidden,state!=="verified");
+  }
+});
+
+test("stale status after pagehide never triggers entry", async () => {
+  let resolve;
+  const a=ui(gateIds,attachSessionCheck,()=>new Promise(r=>{resolve=r;}));
+  a.events.pagehide();
+  resolve(Response.json({ok:true,state:"verified"})); await settle();
+  assert.deepEqual(a.destinations,[]);
+  assert.equal(a.elements["enter-saikujo"].hidden,true);
+});
+
+test("sign-out uses existing endpoint, navigates only after success; BFCache rechecks", async () => {
+  for (const success of [true,false]) {
+    const a=ui(["saikujo-signout","saikujo-status"],attachSaikujo,async(url,opts)=>{
+      assert.equal(url,"/api/auth/signout"); assert.equal(opts.method,"POST"); assert.equal(opts.credentials,"same-origin");
+      return Response.json({ok:success},{status:success?200:503});
+    });
+    await a.events["saikujo-signout:click"]();
+    assert.deepEqual(a.destinations,success?["/heimdall"]:[]);
+    if (!success) assert.match(a.elements["saikujo-status"].textContent,/could not be confirmed/);
+    a.events.pageshow({persisted:true}); assert.equal(a.destinations.at(-1),"/saikujo");
+  }
+});

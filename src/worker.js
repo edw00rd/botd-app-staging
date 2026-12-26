@@ -1,4 +1,5 @@
 import APP_HTML from "../private/app-v6.8.html.txt";
+import { HEIMDALL_HTML, SAIKUJO_HTML } from "./heimdall-pages.js";
 
 /*
  * B.O.T.D. Hockey Playbook Studio - shared access and billing worker
@@ -131,6 +132,14 @@ async function routeRequest(request, env, ctx) {
     if (isLive(env)) return new Response("Not found", { status: 404 });
     if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
     return serveAssetAt(request, env, commandCenterAssets[portalPath], { cache: "no-store" });
+  }
+
+  // These pages are Worker-owned, not public assets. No static HTML alias
+  // can bypass the ordinary-session assurance check for Saikujō.
+  if (["/heimdall", "/heimdall.html", "/saikujo", "/saikujo.html"].includes(portalPath)) {
+    if (isLive(env)) return new Response("Not found", { status: 404 });
+    if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
+    return handleHeimdallPage(request, env, portalPath);
   }
 
   if (path === "/account-recovery" && sharedAuthReview(env)) {
@@ -463,7 +472,7 @@ async function handleMfaRequest(request, env, path) {
  */
 async function handleBifrostFrontDoor(request, env) {
   if (isLive(env)) throw new AppError(404, "not_found", "Not found.");
-  const enabled = sharedAuthReview(env) && env.FENRIR_BIFROST_FRONT_DOOR_REVIEW === "1";
+  const enabled = bifrostFrontDoorEnabled(env);
   if (!enabled) {
     if (request.method === "POST") {
       throw new AppError(404, "not_found", "Command Center sign-in is not enabled.");
@@ -491,18 +500,65 @@ async function handleBifrostFrontDoor(request, env) {
     // cookies. No session issuance or MFA implementation in this adapter.
     return handleSignin(request, env);
   }
-  if (recovering) return jsonResponse({ ok: true, state: "recovery" }, 200);
-  if (!hasCredential) return jsonResponse({ ok: true, state: "signed-out" }, 200);
+  const { state, cookieHeaders } = await inspectBifrostSession(request, env);
+  return jsonResponseWithCookies({ ok: true, state }, 200, cookieHeaders);
+}
 
+/** Both reviewed gates must be intentionally enabled; never active in production. */
+function bifrostFrontDoorEnabled(env) {
+  return sharedAuthReview(env) && env.FENRIR_BIFROST_FRONT_DOOR_REVIEW === "1";
+}
+
+/**
+ * Observe the ordinary session using the existing provider and assurance RPC.
+ * The caller must enforce the staging feature flags first. Preserve any rotated
+ * cookies on every outcome, and do not confuse recovery with ordinary access.
+ * No role, entitlement or canonical identity is inferred from this observation.
+ */
+async function inspectBifrostSession(request, env) {
+  assertSupabaseAuthConfig(env);
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  if (cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]) {
+    return { state: "recovery", cookieHeaders: [] };
+  }
+  if (!cookies[ACCESS_COOKIE] && !cookies[REFRESH_COOKIE]) {
+    return { state: "signed-out", cookieHeaders: [] };
+  }
   const session = await resolveSession(request, env);
   if (!session) {
     // Do not clear an existing credential on an ambiguous provider failure.
-    return jsonResponse({ ok: true, state: "session-unavailable" }, 200);
+    return { state: "session-unavailable", cookieHeaders: [] };
   }
   const assurance = await reviewAssurance(session, env);
   const state = assurance.state === "verified" ? "verified"
     : assurance.state === "mfa_pending" ? "mfa-pending" : "denied";
-  return jsonResponseWithCookies({ ok: true, state }, 200, session.cookieHeaders);
+  return { state, cookieHeaders: session.cookieHeaders };
+}
+
+/**
+ * Render the public staging gate or the verified-session-only workshop.
+ * Re-evaluate the provider session on every workshop request, including HEAD.
+ * Fixed same-origin redirects carry any refreshed cookies; no user-supplied
+ * return URL and no private data, purchases or cross-application token grants.
+ */
+async function handleHeimdallPage(request, env, path) {
+  const entering = path === "/saikujo" || path === "/saikujo.html";
+  if (!bifrostFrontDoorEnabled(env)) {
+    return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+  }
+  let cookies = [];
+  if (entering) {
+    const observation = await inspectBifrostSession(request, env);
+    cookies = observation.cookieHeaders;
+    if (observation.state !== "verified") return redirectResponse("/heimdall", cookies);
+  }
+  const headers = new Headers({
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "private, no-store, max-age=0",
+    "Pragma": "no-cache",
+  });
+  appendCookies(headers, cookies);
+  return new Response(request.method === "HEAD" ? null : entering ? SAIKUJO_HTML : HEIMDALL_HTML, { headers });
 }
 
 async function handleSignin(request, env) {
