@@ -1,0 +1,51 @@
+name: Portal compatibility and staging build only
+on:
+  push:
+    branches: [review/heimdall-portal-browser-check]
+    paths: ['portal-browser-review.mjs', '.github/workflows/portal-browser-review.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'edw00rd/botd-app-staging' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify pinned candidate and entire checksum manifest
+        run: |
+          set -euo pipefail
+          mv portal-browser-review.mjs "$RUNNER_TEMP/"
+          git checkout --detach 1e8dabad7c811db8ca969fea2e1e6e0582775445
+          test "$(git rev-parse HEAD)" = "1e8dabad7c811db8ca969fea2e1e6e0582775445"
+          sha256sum -c SHA256SUMS.txt
+      - name: Regression suite
+        run: |
+          set -euo pipefail
+          npm run check
+          for test in shared-identity-mfa shared-identity-worker shared-recovery auth-workspace-checkpoint bifrost-signed-harness; do
+            node "scripts/test-$test.mjs"
+          done
+      - name: Staging dry build without deployment credentials
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:staging
+          git diff --exit-code
+      - name: Chrome navigation with all requests intercepted
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "1e8dabad7c811db8ca969fea2e1e6e0582775445"
+          npm install --ignore-scripts --no-audit --no-fund --no-save --package-lock=false playwright-core@1.55.0
+          cp "$RUNNER_TEMP/portal-browser-review.mjs" .
+          google-chrome --version
+          CHROME_BIN="$(command -v google-chrome)" node portal-browser-review.mjs
