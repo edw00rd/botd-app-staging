@@ -46,6 +46,7 @@ async function withProvider(callback, options={}) {
     if (u.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
       return options.unavailable ? Response.json({}, {status:503}) : Response.json(options.assurance ?? good);
     }
+    if (u.pathname === "/rest/v1/rpc/yggdrasil_my_profile" && options.profile) return options.profile(init);
     if (u.pathname === "/auth/v1/logout") return new Response(null, {status:204});
     throw Error("Unexpected fixture request: " + u.pathname);
   };
@@ -229,4 +230,51 @@ test("gate always chooses the workshop, even when a return URL is supplied", asy
   assert.match(html,/href="\/saikujo"/);
   assert.doesNotMatch(html,/example\.invalid/);
   assert.equal((await route("/heimdall/register",{config:{...env,FENRIR_SHARED_AUTH_REVIEW:"0"}})).status,404);
+});
+
+const profileConfig = {...env, FENRIR_ADULT_IDENTITY_REVIEW:"1", FENRIR_PRIVATE_PROFILE_REVIEW:"1"};
+const profilePath = "/api/bifrost/profile";
+const fields = {name:"River", position:"forward", shoots:"left", version:"a".repeat(64)};
+const edit = {method:"POST", headers:{Origin:app,"Content-Type":"application/json"},
+  cookie:access, config:profileConfig, body:JSON.stringify(fields)};
+
+test("profile is disabled by default and rejects foreign, unbound or overposted edits before RPC", async () => {
+  await withProvider(async calls => {
+    for (const flag of Object.keys(profileConfig).filter(key=>key.startsWith("FENRIR_"))) {
+      assert.equal((await route(profilePath,{...edit,config:{...profileConfig,[flag]:"0"}})).status,404);
+    }
+    assert.equal((await route(profilePath,{...edit,headers:{Origin:"https://example.invalid"}})).status,403);
+    assert.equal((await route(profilePath,{...edit,headers:{Origin:app}})).status,415);
+    for (const patch of [{actor:user.id},{role:"guardian"},{version:""},{position:"admin"},
+      {shoots:"both"},{name:" "},{name:"a".repeat(49)},{name:"<test>"},{name:"A\u202eB"}]) {
+      assert.equal((await route(profilePath,{...edit,body:JSON.stringify({...fields,...patch})})).status,400);
+    }
+    assert.deepEqual(calls,[]);
+  });
+});
+
+test("private profile read and edit forward only scoped fields and suppress identifiers", async () => {
+  const sent = [];
+  await withProvider(async () => {
+    for (const opts of [{config:profileConfig,cookie:access},edit]) {
+      const response=await route(profilePath,opts);
+      assert.equal(response.status,200);
+      assert.match(response.headers.get("Cache-Control"),/no-store/);
+      assert.deepEqual(await response.json(),{ok:true,...fields});
+    }
+    assert.deepEqual(sent,[{p_version:null,p_name:null,p_position:null,p_shoots:null},
+      {p_version:fields.version,p_name:"River",p_position:"forward",p_shoots:"left"}]);
+  },{profile:init=>{
+    sent.push(JSON.parse(init.body));
+    return Response.json({...fields,person_id:user.id,email:user.email});
+  }});
+});
+
+test("profile rejects pending MFA and reports stale edits without exposing data", async () => {
+  await withProvider(async () => assert.equal((await route(profilePath,edit)).status,403),{assurance:pending});
+  await withProvider(async () => {
+    const response=await route(profilePath,edit);
+    assert.equal(response.status,409);
+    assert.deepEqual(await response.json(),{ok:false});
+  },{profile:()=>Response.json({state:"conflict",...fields})});
 });
