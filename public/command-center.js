@@ -83,8 +83,53 @@ export function frontDoorPresentation(payload) {
   return { ...observations[payload.state], state: payload.state };
 }
 
+// The deployed Command Center has only a button and a status message.
+// A manual check is informational. It never navigates, polls or requests
+// credentials. Ignore completions from a previous page or visibility cycle.
+function attachPortalStatus(doc, fetchSession, win, button, status, label) {
+  let generation = 0;
+  function show(observation) {
+    status.textContent = observation.message;
+    if (label) {
+      // Older portal scripts only update the message. Reveal the badge only when synchronized.
+      label.hidden = false;
+      label.textContent = observation.label;
+      label.dataset.state = observation.state;
+    }
+  }
+  function reset() {
+    generation++;
+    button.disabled = false;
+    show(UNCHECKED);
+  }
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    const current = ++generation;
+    button.disabled = true;
+    show({ state: "checking", label: "Checking", message: "Checking existing sign-in…" });
+    try {
+      const response = await fetchSession("/api/auth/session", {
+        method: "GET", credentials: "same-origin", cache: "no-store",
+        redirect: "error", headers: { Accept: "application/json" }
+      });
+      const payload = response.ok ? await response.json() : null;
+      if (current === generation) show(sessionPresentation(payload));
+    } catch {
+      if (current === generation) show(UNAVAILABLE);
+    } finally {
+      if (current === generation) button.disabled = false;
+    }
+  });
+  win.addEventListener("pagehide", reset);
+  win.addEventListener("pageshow", event => { if (event.persisted) reset(); });
+  doc.addEventListener?.("visibilitychange", () => {
+    if (doc.visibilityState === "hidden") reset();
+  });
+  reset();
+}
+
 /**
- * Bind the portal to a fixed same-origin endpoint. Never store credentials,
+ * Bind the sign-in form to a fixed same-origin endpoint. Never store credentials,
  * automatically retry sign-in, infer access from a successful POST, or let a
  * stale page response show authenticated state. The response to GET is a
  * display observation only, not an authorization grant.
@@ -94,8 +139,11 @@ export function attachSessionCheck(document, fetchSession, window) {
   const button = get("check-session"), status = get("session-status"), label = get("session-label");
   const form = get("front-door-form"), email = get("front-door-email"), password = get("front-door-password");
   const submit = get("front-door-submit"), error = get("front-door-error"), next = get("front-door-continue");
-  if (![button, status, label, form, email, password, submit, error, next].every(Boolean)) return;
   const enter = get("enter-saikujo");
+  if (!button || !status) return;
+  if (!form && !enter) return attachPortalStatus(document, fetchSession, window, button, status, label);
+  // An incomplete gate must never fall back to the legacy status endpoint.
+  if (![label, form, email, password, submit, error, next].every(Boolean)) return;
   let generation = 0;
   let busy = false;
   let canSignIn = false;
