@@ -7,8 +7,8 @@
   <meta name="referrer" content="no-referrer">
   <title>Command Center · B.O.T.D. Hockey</title>
   <link rel="icon" href="/botd-logo.webp">
-  <link rel="stylesheet" href="/command-center.css?v=bifrost-front-door-review.1">
-  <script type="module" src="/command-center.js?v=bifrost-front-door-review.1"></script>
+  <link rel="stylesheet" href="/command-center.css?v=bifrost-portal-review.2">
+  <script type="module" src="/command-center.js?v=bifrost-portal-review.2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -26,24 +26,14 @@
       <p class="lead">One identity. Every role in your hockey journey.</p>
       <div class="status-box" aria-labelledby="session-title">
         <div>
-          <h2 id="session-title">B.O.T.D. account sign-in</h2>
-          <span id="session-label" class="session-label" data-state="unchecked">Not checked</span>
+          <h2 id="session-title">Playbook Studio session</h2>
+          <span id="session-label" hidden class="session-label" data-state="unchecked">Not checked</span>
           <p id="session-status" role="status" aria-live="polite">Check your existing B.O.T.D. sign-in to begin.</p>
         </div>
         <button id="check-session" type="button">Check sign-in</button>
       </div>
-      <form id="front-door-form" class="front-door-form" method="post" action="/api/bifrost/front-door" hidden>
-        <h2>Sign in to your existing account</h2>
-        <label for="front-door-email">Email address</label>
-        <input id="front-door-email" type="email" autocomplete="username" required disabled>
-        <label for="front-door-password">Password</label>
-        <input id="front-door-password" type="password" autocomplete="current-password" required disabled>
-        <button id="front-door-submit" type="submit" disabled>Sign in</button>
-        <a href="/account-recovery">Account recovery</a>
-      </form>
-      <p id="front-door-error" role="alert" class="front-door-error" hidden></p>
-      <a id="front-door-continue" class="front-door-continue" href="/" hidden>Continue verification in Playbook Studio</a>
-      <p class="notice">Staging review · This portal does not yet unify Academy and Playbook sessions, manage canonical identities, or grant permissions. Sign-in is available only after Heimdall is enabled.</p>
+      <!-- heimdall-entry -->
+      <p class="notice">This portal does not yet unify Academy and Playbook sessions or grant permissions. Each application checks its own access.</p>
     </section>
 
     <section aria-labelledby="apps-title">
@@ -82,7 +72,7 @@
   </main>
   <footer>
     <span>© 2026 FENRIR LLC. All rights reserved.</span>
-    <span>Review build: bifrost-front-door-review.1 · No live payments</span>
+    <span>Review build: bifrost-portal-review.2 · No live payments</span>
   </footer>
 </body>
 </html>
