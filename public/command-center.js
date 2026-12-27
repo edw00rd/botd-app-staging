@@ -285,7 +285,7 @@ export function attachSaikujo(document, fetchSession, window) {
       button.disabled = false;
     }
   });
-  // The page contains no personal data, but a restored document must still
+  // A restored workshop must always revalidate the session and
   // re-enter the Worker gate rather than display a stale authenticated shell.
   window.addEventListener("pageshow", event => {
     if (workshop && event.persisted) window.location.replace("/saikujo");
@@ -358,6 +358,81 @@ if (typeof document !== "undefined") attachRegistration(document, window);
 
 // A permit is tied to the current server session. Never persist its challenge,
 // send a person ID, or automatically retry an uncertain enrollment.
+// Never cache personal fields. Invalidate late responses on account changes,
+// page suspension and sign-out. A failed save is never silently replayed.
+function privateProfile(doc, win) {
+  const panel = doc.getElementById("private-profile");
+  if (!panel) return null;
+  const get = id => doc.getElementById("profile-" + id);
+  const form = get("form"), status = get("status"), reload = get("reload");
+  const name = get("name"), position = get("position"), shoots = get("shoots");
+  let generation = 0, saved = null;
+  function clear() {
+    generation++;
+    saved = null;
+    form.reset();
+    panel.hidden = form.hidden = reload.hidden = true;
+    status.textContent = "";
+  }
+  function render() {
+    name.value = saved.name ?? "";
+    position.value = saved.position ?? "";
+    shoots.value = saved.shoots ?? "";
+    get("save").textContent = saved.name ? "Save changes" : "Create profile";
+    form.hidden = false;
+  }
+  async function sync(write) {
+    const current = ++generation;
+    const body = write ? JSON.stringify({version:saved.version, name:name.value.trim(),
+      position:position.value, shoots:shoots.value}) : undefined;
+    panel.hidden = false;
+    reload.hidden = true;
+    for (const field of form.elements) field.disabled = true;
+    status.textContent = write ? "Saving…" : "Loading profile…";
+    try {
+      const response = await win.fetch("/api/bifrost/profile", {
+        method:write ? "POST" : "GET", credentials:"same-origin", redirect:"error",
+        cache:"no-store", headers:{"Content-Type":"application/json"}, body
+      });
+      const data = response.ok ? await response.json() : null;
+      if (current !== generation) return;
+      if (response.status === 400 && write) {
+        status.textContent = "Use 1–48 characters without angle brackets or hidden formatting.";
+        return;
+      }
+      if (!data?.ok || !data.version) {
+        throw new Error(response.status === 409 ? "conflict" : "unavailable");
+      }
+      saved = data;
+      render();
+      status.textContent = write ? "Profile saved." : "";
+    } catch (error) {
+      if (current !== generation) return;
+      saved = null;
+      form.reset();
+      form.hidden = true;
+      reload.hidden = false;
+      status.textContent = error.message === "conflict" ? "Your session or profile changed. Reload before editing."
+        : write ? "Save unconfirmed. Reload to check." : "Profile unavailable. Check your sign-in.";
+    } finally {
+      if (current === generation) for (const field of form.elements) field.disabled = false;
+    }
+  }
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (saved && !get("save").disabled) void sync(true);
+  });
+  form.addEventListener("input", () => { status.textContent = "Unsaved changes."; });
+  get("cancel").addEventListener("click", () => { render(); status.textContent = "Changes discarded."; });
+  reload.addEventListener("click", () => { void sync(false); });
+  doc.getElementById("saikujo-signout").addEventListener("click", clear);
+  if (win.BroadcastChannel) {
+    const channel = new win.BroadcastChannel("botd-gate");
+    channel.onmessage = event => { if (event.data === "signed-out") clear(); };
+  }
+  return { clear, load: () => sync(false) };
+}
+
 function attachAdultIdentity(doc, win) {
   const panel = doc.getElementById("identity-panel");
   if (!panel || panel.hidden) return;
@@ -365,9 +440,11 @@ function attachAdultIdentity(doc, win) {
   const enroll = doc.getElementById("identity-enroll");
   const check = doc.getElementById("identity-check");
   let generation = 0;
+  const profile = doc.getElementById("private-profile")?.dataset.enabled === "1" ? privateProfile(doc, win) : null;
   let challenge = null;
   function clear() {
     generation++;
+    profile?.clear();
     challenge = null;
     enroll.hidden = true;
     check.disabled = false;
@@ -388,6 +465,7 @@ function attachAdultIdentity(doc, win) {
       const data = result.ok ? await result.json() : null;
       if (current !== generation) return;
       if (data?.ok && data.state === "linked") {
+        void profile?.load();
         status.textContent = "Your adult account is linked to Yggdrasil.";
       } else if (!write && data?.ok && data.state === "eligible" && data.challenge) {
         challenge = data.challenge;
