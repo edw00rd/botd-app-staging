@@ -9,8 +9,8 @@ const head = title => `<!doctype html>
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
   <title>${title} · B.O.T.D. Hockey</title>
-  <link rel="stylesheet" href="/command-center.css?v=heimdall-saikujo-review.1">
-  <script type="module" src="/command-center.js?v=heimdall-saikujo-review.1"></script>
+  <link rel="stylesheet" href="/command-center.css?v=private-profile.1">
+  <script type="module" src="/command-center.js?v=private-profile.1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -60,6 +60,27 @@ export const SAIKUJO_HTML = head("Saikujō") + `
   <button id="saikujo-signout" type="button">Sign out</button>
   <p id="saikujo-status" class="notice" role="status" aria-live="polite"></p>
   <noscript><p>JavaScript is required to sign out here. <a href="/">Open existing account controls</a>.</p></noscript>
+</section>
+<section id="private-profile" hidden aria-labelledby="profile-title">
+  <h2 id="profile-title" class="section-title">My profile</h2>
+  <p>Only you can see these details. Use a nickname if you like.</p>
+  <form class="front-door-form" id="profile-form" hidden autocomplete="off" method="post">
+    <label for="profile-name">Display name</label>
+    <input id="profile-name" required maxlength="48" autocomplete="off" spellcheck="false">
+    <label for="profile-position">Hockey position (optional)</label>
+    <select id="profile-position">
+      <option value="">No preference</option><option value="forward">Forward</option>
+      <option value="defense">Defense</option><option value="goalie">Goalie</option>
+    </select>
+    <label for="profile-shoots">Shooting side (optional)</label>
+    <select id="profile-shoots">
+      <option value="">No preference</option><option value="left">Left</option><option value="right">Right</option>
+    </select>
+    <button id="profile-save" type="submit">Create profile</button>
+    <button id="profile-cancel" type="button">Discard changes</button>
+  </form>
+  <p id="profile-status" role="status" aria-live="polite"></p>
+  <button id="profile-reload" type="button" hidden>Reload profile</button>
 </section>
 <section aria-labelledby="workshop-title">
   <h2 id="workshop-title" class="section-title">Your workshop</h2>
