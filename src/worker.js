@@ -209,6 +209,9 @@ async function routeApiRequest(request, env, ctx, path) {
       return handleBifrostFrontDoor(request, env);
     case "GET /api/auth/session":
       return handleSession(request, env);
+    case "GET /api/bifrost/profile":
+    case "POST /api/bifrost/profile":
+      return handleMyProfile(request, env);
     case "GET /api/bifrost/identity":
     case "POST /api/bifrost/identity":
       return handleAdultIdentity(request, env);
@@ -612,8 +615,11 @@ async function handleHeimdallPage(request, env, path) {
   });
   appendCookies(headers, cookies);
   const html = entering ? SAIKUJO_HTML : path === "/heimdall/register" ? REGISTRATION_HTML : HEIMDALL_HTML;
-  const page = entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1"
+  let page = entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1"
     ? html.replace('id="identity-panel" hidden', 'id="identity-panel"') : html;
+  if (entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1" && env.FENRIR_PRIVATE_PROFILE_REVIEW === "1") {
+    page = page.replace('id="private-profile"', 'id="private-profile" data-enabled="1"');
+  }
   return new Response(request.method === "HEAD" ? null : page, { headers });
 }
 
@@ -654,6 +660,49 @@ async function handleAdultIdentity(request, env) {
     return reply({ ok: true, state: "eligible", challenge: value.challenge });
   }
   return reply({ ok: false, state: "unavailable" }, result.response.status >= 500 ? 503 : 403);
+}
+
+// The database resolves the verified subject. Only editable fields and a
+// session-bound version may cross this boundary in either direction.
+async function handleMyProfile(request, env) {
+  if (!bifrostFrontDoorEnabled(env) || env.FENRIR_ADULT_IDENTITY_REVIEW !== "1" ||
+      env.FENRIR_PRIVATE_PROFILE_REVIEW !== "1") {
+    throw new AppError(404, "not_found", "Not found.");
+  }
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  if (cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]) {
+    throw new AppError(403, "recovery_active", "Finish recovery first.");
+  }
+  const write = request.method === "POST";
+  const validVersion = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  const validFields = value => typeof value?.name === "string" && value.name.trim() === value.name &&
+    value.name.length > 0 && [...value.name].length <= 48 &&
+    !/[<>\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff\ud800-\udfff]/u.test(value.name) &&
+    ["","forward","defense","goalie"].includes(value.position) && ["","left","right"].includes(value.shoots);
+  let body = { p_version:null, p_name:null, p_position:null, p_shoots:null };
+  if (write) {
+    if (request.headers.get("Origin") !== getAppUrl(env)) throw new AppError(403, "origin_required", "Use your workshop.");
+    if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      throw new AppError(415, "json_required", "Use your workshop.");
+    }
+    const input = await readJson(request);
+    if (Object.keys(input).sort().join(",") !== "name,position,shoots,version" ||
+        !validVersion(input.version) || !validFields(input)) {
+      throw new AppError(400, "invalid_profile", "Check your profile fields.");
+    }
+    body = { p_version:input.version, p_name:input.name, p_position:input.position, p_shoots:input.shoots };
+  }
+  const session = await requireSession(request, env);
+  const { response, data } = await supabaseAuthRequest(env, "/rest/v1/rpc/yggdrasil_my_profile", {
+    method:"POST", accessToken:session.accessToken, body, allowAuthFailure:true
+  });
+  const reply = (value, status) => jsonResponseWithCookies(value, status, session.cookieHeaders);
+  if (write && response.ok && data?.state === "conflict") return reply({ok:false},409);
+  const blank = !write && data?.name === null && data.position === null && data.shoots === null;
+  if (!response.ok || !validVersion(data?.version) || !(blank || validFields(data))) {
+    return reply({ok:false},response.status >= 500 ? 503 : 403);
+  }
+  return reply({ok:true, version:data.version, name:data.name, position:data.position, shoots:data.shoots},200);
 }
 
 async function handleSignin(request, env) {
