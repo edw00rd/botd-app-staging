@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const sourcePath = path.join(root, "src/worker.js");
-const temporaryPath = path.join(root, `.worker-smoke-${process.pid}.mjs`);
+const temporaryPath = path.join(root,"src", `.worker-smoke-${process.pid}.mjs`);
 let source = fs.readFileSync(sourcePath, "utf8");
 const mockAppHtml = '<!doctype html><script>const BOTD_ACCOUNT_ID="__BOTD_ACCOUNT_ID__";const ACCOUNT_STORAGE_NAMESPACE=`botdHockeyCoachingAid.user.${BOTD_ACCOUNT_ID.toLowerCase()}`;const SESSION_KEY=`${ACCOUNT_STORAGE_NAMESPACE}.session.v6_8`;</script>';
 source = source.replace(
