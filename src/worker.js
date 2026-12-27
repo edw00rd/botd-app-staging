@@ -1448,6 +1448,16 @@ async function serveAssetAt(request, env, assetPath, options = {}) {
   }
 
   let body = asset.body;
+  // The public portal stays credential-free. Advertise only a gate that
+  // this Worker can serve. Heimdall still enforces access on every visit.
+  if (assetPath === "/command-center.html" && bifrostFrontDoorEnabled(env) &&
+      request.method === "GET" && asset.status === 200) {
+    body = (await asset.text()).replace("<!-- heimdall-entry -->",
+      '<a class="front-door-continue" href="/heimdall">Open my Saikujō through Heimdall</a>');
+    headers.delete("Content-Length");
+    headers.delete("ETag");
+    headers.delete("Content-Encoding");
+  }
   if (assetPath === "/index.html" && request.method !== "HEAD" && asset.status === 200 && !isLive(env)) {
     const html = await asset.text();
     const showEntry = bifrostFrontDoorEnabled(env) && !new URL(request.url).search;
