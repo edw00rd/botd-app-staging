@@ -1385,6 +1385,28 @@ function renderAccountScopedApplication(template, userId) {
   return template.replace(APP_ACCOUNT_ID_TOKEN, userId.toLowerCase());
 }
 
+// Offer the shared gate only on clean staging visits. Keep the existing
+// account controls and all callback routes intact, including fragment-based
+// recovery (URL fragments never reach the Worker). Never forward a return URL.
+function addWorkshopEntry(html) {
+  const start = html.indexOf('<div class="pitch">');
+  const end = html.indexOf('<div class="auth-side">', start);
+  if (start < 0 || end <= start) return html;
+  const welcome = `<div class="pitch" id="workshop-entry">
+    <div class="eyebrow">BIFRÖST · B.O.T.D. HOCKEY</div>
+    <h1>Your Saikujō</h1>
+    <p>Sign in through Heimdall to set up your private hockey profile.</p>
+    <nav aria-label="Workshop account" style="display:flex;gap:12px;flex-wrap:wrap">
+      <a class="btn primary" href="/heimdall">Sign in</a>
+      <a class="btn" href="/heimdall/register">Create an adult account</a>
+    </nav>
+    <p>Already have a B.O.T.D. account? Use your existing sign-in.</p>
+  </div>`;
+  return html.slice(0,start) + welcome + html.slice(end)
+    .replace('<h2>B.O.T.D. account</h2>', '<h2>Playbook Studio</h2>')
+    .replace('<div class="plans-head">', '<p><a class="btn" href="/heimdall">Open my Saikujō</a></p><div class="plans-head">');
+}
+
 async function servePublicAsset(request, env, path) {
   if (path === "/app-v6.8.html" || path.startsWith("/private/")) {
     return new Response("Not found", { status: 404 });
@@ -1427,7 +1449,9 @@ async function serveAssetAt(request, env, assetPath, options = {}) {
 
   let body = asset.body;
   if (assetPath === "/index.html" && request.method !== "HEAD" && asset.status === 200 && !isLive(env)) {
-    body = environmentLabel(await asset.text(), env);
+    const html = await asset.text();
+    const showEntry = bifrostFrontDoorEnabled(env) && !new URL(request.url).search;
+    body = environmentLabel(showEntry ? addWorkshopEntry(html) : html, env);
     headers.delete("Content-Length"); headers.delete("ETag"); headers.delete("Content-Encoding");
   }
   return new Response(body, {
