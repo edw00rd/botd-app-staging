@@ -203,3 +203,30 @@ test("sign-out uses existing endpoint, navigates only after success; BFCache rec
     a.events.pageshow({persisted:true}); assert.equal(a.destinations.at(-1),"/saikujo");
   }
 });
+
+test("registration and confirmation reject disabled, foreign and conflicting contexts", async () => {
+  await withProvider(async calls => {
+    const headers = {Origin:app,"Content-Type":"application/json"};
+    const post = {method:"POST",headers,body:"{}"};
+    for (const path of ["/api/bifrost/register","/api/bifrost/confirm"]) {
+      assert.equal((await route(path,{...post,config:{...env,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"0"}})).status,404);
+      assert.equal((await route(path,{...post,headers:{...headers,Origin:"https://example.invalid"}})).status,403);
+      for (const cookie of [access,refresh,"__Host-botd_recovery_access=fixture"]) {
+        assert.equal((await route(path,{...post,cookie})).status,409);
+      }
+    }
+    for (const body of [{email:user.email,password:"dummy-enrollment-only",acceptTerms:false},
+      {email:user.email,password:"short-fixture",acceptTerms:true}]) {
+      assert.equal((await route("/api/bifrost/register",{...post,body:JSON.stringify(body)})).status,400);
+    }
+    assert.deepEqual(calls,[]);
+  });
+});
+
+test("gate always chooses the workshop, even when a return URL is supplied", async () => {
+  const r=await route("/heimdall?next=https://example.invalid");
+  const html=await r.text();
+  assert.match(html,/href="\/saikujo"/);
+  assert.doesNotMatch(html,/example\.invalid/);
+  assert.equal((await route("/heimdall/register",{config:{...env,FENRIR_SHARED_AUTH_REVIEW:"0"}})).status,404);
+});

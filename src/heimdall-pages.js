@@ -41,9 +41,10 @@ export const HEIMDALL_HTML = head("Heimdall") + `
     <label for="front-door-password">Password</label>
     <input id="front-door-password" type="password" autocomplete="current-password" required disabled>
     <button id="front-door-submit" type="submit" disabled>Sign in</button>
-    <a href="/account-recovery">Account recovery</a>
-    <a href="/?action=signup">Create an account (existing registration)</a>
+    <a href="/account-recovery?from=heimdall">Account recovery</a>
+    <a href="/heimdall/register">Create an adult account</a>
   </form>
+  <button type="button" id="clear-session" hidden>Sign out of this session</button>
   <p id="front-door-error" role="alert" class="front-door-error" hidden></p>
   <a id="front-door-continue" class="front-door-continue" href="/" hidden>Continue account verification</a>
   <a id="enter-saikujo" class="front-door-continue" href="/saikujo" hidden>Enter your Saikujō</a>
@@ -67,4 +68,28 @@ export const SAIKUJO_HTML = head("Saikujō") + `
     <article><h3>Academy</h3><p>Training access not connected.</p></article>
     <article><h3>Playbook Studio</h3><p>Coaching access not connected.</p></article>
   </div>
+</section>` + foot;
+
+export const REGISTRATION_HTML = head("Create an adult account") + `
+<section class="hero">
+  <p class="eyebrow">HEIMDALL</p>
+  <h1>Create an adult account</h1>
+  <p class="lead">For a child’s account, start with a guardian.</p>
+  <form id="gate-register" class="front-door-form" method="post" action="/api/bifrost/register">
+    <label for="register-email">Email address</label>
+    <input id="register-email" type="email" autocomplete="email" required>
+    <label for="register-password">Password (at least 15 characters)</label>
+    <input id="register-password" type="password" minlength="15" autocomplete="new-password" required>
+    <label for="register-repeat">Confirm password</label>
+    <input id="register-repeat" type="password" autocomplete="new-password" required>
+    <label><input id="register-terms" type="checkbox" required style="width:auto;vertical-align:middle"> I agree to the <a href="https://botdhockey.com/terms/" target="_blank" rel="noopener noreferrer">Terms of Service</a> and acknowledge the <a href="https://botdhockey.com/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</label>
+    <button>Create account</button>
+  </form>
+  <form id="gate-confirm" class="front-door-form" method="post" action="/api/bifrost/confirm" hidden>
+    <label for="register-code">Eight-digit email code</label>
+    <input id="register-code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{8}" required>
+    <button>Confirm email</button>
+  </form>
+  <p id="registration-status" role="status"></p>
+  <a href="/heimdall">Back to sign-in</a>
 </section>` + foot;

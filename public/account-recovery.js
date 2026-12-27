@@ -106,6 +106,11 @@
             }
             const result=await api("reset",{...binding,password});
             if(!live())return;
+            if(result.passwordChanged===true && result.globalSignout===true && location.search==="?from=heimdall") {
+                finish("Password changed. Sign in again.");
+                location.replace("/heimdall?reset=complete");
+                return;
+            }
             if(result.passwordChanged!==true) {
                 finish("Password change could not be confirmed. Older application sessions were retired. Try signing in with your new password or request another recovery code.");
             } else if(result.globalSignout!==true) {

@@ -1,5 +1,5 @@
 import APP_HTML from "../private/app-v6.8.html.txt";
-import { HEIMDALL_HTML, SAIKUJO_HTML } from "./heimdall-pages.js";
+import { REGISTRATION_HTML, HEIMDALL_HTML, SAIKUJO_HTML } from "./heimdall-pages.js";
 
 /*
  * B.O.T.D. Hockey Playbook Studio - shared access and billing worker
@@ -136,7 +136,7 @@ async function routeRequest(request, env, ctx) {
 
   // These pages are Worker-owned, not public assets. No static HTML alias
   // can bypass the ordinary-session assurance check for Saikujō.
-  if (["/heimdall", "/heimdall.html", "/saikujo", "/saikujo.html"].includes(portalPath)) {
+  if (["/heimdall", "/heimdall/register", "/heimdall.html", "/saikujo", "/saikujo.html"].includes(portalPath)) {
     if (isLive(env)) return new Response("Not found", { status: 404 });
     if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
     return handleHeimdallPage(request, env, portalPath);
@@ -209,6 +209,9 @@ async function routeApiRequest(request, env, ctx, path) {
       return handleBifrostFrontDoor(request, env);
     case "GET /api/auth/session":
       return handleSession(request, env);
+    case "POST /api/bifrost/register":
+    case "POST /api/bifrost/confirm":
+      return registerAtGate(request, env, path);
     case "POST /api/auth/signup":
       return handleSignup(request, env);
     case "POST /api/auth/signin":
@@ -307,12 +310,49 @@ async function handleHealth(env) {
   });
 }
 
-async function handleSignup(request, env) {
+/**
+ * Staging adult registration reuses the existing provider and terms contract.
+ * Email confirmation is separate from login. Neither response installs a
+ * session or grants guardian, pilot, paid, or companion access.
+ */
+async function registerAtGate(request, env, path) {
+  if (!bifrostFrontDoorEnabled(env)) throw new AppError(404, "not_found", "Not found.");
+  if (request.headers.get("Origin") !== getAppUrl(env)) throw new AppError(403, "origin_required", "Use Heimdall.");
+  if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    throw new AppError(415, "json_required", "Use Heimdall.");
+  }
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  if ([ACCESS_COOKIE, REFRESH_COOKIE, RECOVERY_COOKIE, SHARED_RECOVERY_COOKIE].some(key => cookies[key])) {
+    throw new AppError(409, "account_context_exists", "Finish the current session first.");
+  }
+  if (path === "/api/bifrost/register") return handleSignup(request, env, true);
+  const body = await readJson(request);
+  if (typeof body.code !== "string" || !/^[0-9]{8}$/.test(body.code)) {
+    throw new AppError(400, "invalid_code", "Enter your eight-digit confirmation code.");
+  }
+  const { data } = await supabaseAuthRequest(env, "/auth/v1/verify", {
+    method: "POST", body: { type: "signup", email: normalizeEmail(body.email), token: body.code },
+    friendlyAuthErrors: true,
+  });
+  if (!data?.user?.email_confirmed_at || !data.access_token) {
+    throw new AppError(403, "confirmation_failed", "Confirmation could not be verified.");
+  }
+  // Retire this provider-created confirmation session before ordinary login.
+  await supabaseAuthRequest(env, "/auth/v1/logout?scope=local", {
+    method: "POST", accessToken: data.access_token, body: {},
+  });
+  return jsonResponse({ ok: true }, 200);
+}
+
+async function handleSignup(request, env, gate = false) {
   assertSupabaseAuthConfig(env);
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
   const password = validatePassword(body.password);
 
+  if (gate && ([...password].length < 15 || new TextEncoder().encode(password).length > 72)) {
+    throw new AppError(400, "invalid_password", "Use at least 15 characters and at most 72 UTF-8 bytes.");
+  }
   if (body.acceptTerms !== true) {
     throw new AppError(
       400,
@@ -339,6 +379,16 @@ async function handleSignup(request, env) {
     },
   );
 
+  if (gate) {
+    if (result.data?.access_token) {
+      // An auto-confirm provider is incompatible with this review flow.
+      await supabaseAuthRequest(env, "/auth/v1/logout?scope=local", {
+        method: "POST", accessToken: result.data.access_token, body: {},
+      });
+      throw new AppError(503, "confirmation_required", "Email confirmation is unavailable.");
+    }
+    return jsonResponse({ ok: true }, 200);
+  }
   const cookies = result.data?.access_token
     ? [...sessionCookies(result.data), clearRecoveryCookie()]
     : [clearRecoveryCookie()];
@@ -558,7 +608,8 @@ async function handleHeimdallPage(request, env, path) {
     "Pragma": "no-cache",
   });
   appendCookies(headers, cookies);
-  return new Response(request.method === "HEAD" ? null : entering ? SAIKUJO_HTML : HEIMDALL_HTML, { headers });
+  const html = entering ? SAIKUJO_HTML : path === "/heimdall/register" ? REGISTRATION_HTML : HEIMDALL_HTML;
+  return new Response(request.method === "HEAD" ? null : html, { headers });
 }
 
 async function handleSignin(request, env) {

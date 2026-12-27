@@ -110,6 +110,20 @@ export function attachSessionCheck(document, fetchSession, window) {
     next.hidden = !enabled || !["mfa-pending", "recovery", "denied", "session-unavailable"].includes(observation.state);
     next.href = observation.state === "recovery" ? "/account-recovery" : "/";
     next.textContent = observation.state === "recovery" ? "Continue account recovery" : "Continue in Playbook Studio";
+    if (enter) {
+      if (observation.state === "mfa-pending") {
+        next.href = "/?from=heimdall";
+        next.textContent = "Verify with your authenticator";
+      }
+      if (observation.state === "recovery") next.href = "/account-recovery?from=heimdall";
+      if (canSignIn) {
+        status.textContent = window.location?.search === "?reset=complete" ? "Password changed. Sign in again."
+          : window.location?.search === "?confirmed=1" ? "Email confirmed. Sign in to continue."
+          : "Sign in or create your account.";
+      }
+      const clear = get("clear-session");
+      if (clear) clear.hidden = !["denied", "session-unavailable"].includes(observation.state);
+    }
     if (enter) enter.hidden = !enabled || observation.state !== "verified";
     if (!canSignIn) password.value = "";
   };
@@ -218,6 +232,7 @@ export function attachSessionCheck(document, fetchSession, window) {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") reset();
+    else if (enter) void checkCurrent();
   });
   reset();
   if (enter) void checkCurrent();
@@ -225,10 +240,30 @@ export function attachSessionCheck(document, fetchSession, window) {
 
 /** Use the existing sign-out endpoint; never fabricate successful logout. */
 export function attachSaikujo(document, fetchSession, window) {
-  const button = document.getElementById("saikujo-signout");
-  const status = document.getElementById("saikujo-status");
+  const workshop = document.getElementById("saikujo-signout");
+  const button = workshop || document.getElementById("clear-session");
+  const status = document.getElementById(workshop ? "saikujo-status" : "session-status");
   if (!button || !status) return;
   let busy = false;
+  // A tab can request a recheck but it cannot establish an identity.
+  const channel = window.BroadcastChannel ? new window.BroadcastChannel("botd-gate") : null;
+  async function recheck() {
+    if (!workshop || busy) return;
+    try {
+      const response = await fetchSession(FRONT_DOOR, {
+        credentials: "same-origin", cache: "no-store", redirect: "error"
+      });
+      const result = response.ok ? await response.json() : null;
+      if (result?.ok === true && result.state === "verified") return;
+    } catch { /* Re-enter the gate on uncertain status. */ }
+    window.location.replace("/heimdall");
+  }
+  if (channel) channel.onmessage = event => {
+    if (event.data === "signed-out") void recheck();
+  };
+  if (workshop) document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void recheck();
+  });
   button.addEventListener("click", async () => {
     if (busy) return;
     busy = true;
@@ -241,6 +276,7 @@ export function attachSaikujo(document, fetchSession, window) {
       });
       const payload = response.ok ? await response.json() : null;
       if (payload?.ok !== true) throw new Error("Sign-out not confirmed");
+      channel?.postMessage("signed-out");
       window.location.replace("/heimdall");
     } catch {
       status.textContent = "Sign-out could not be confirmed. Try again.";
@@ -252,7 +288,7 @@ export function attachSaikujo(document, fetchSession, window) {
   // The page contains no personal data, but a restored document must still
   // re-enter the Worker gate rather than display a stale authenticated shell.
   window.addEventListener("pageshow", event => {
-    if (event.persisted) window.location.replace("/saikujo");
+    if (workshop && event.persisted) window.location.replace("/saikujo");
   });
 }
 
@@ -260,3 +296,62 @@ if (typeof document !== "undefined" && typeof window !== "undefined") {
   attachSessionCheck(document, window.fetch.bind(window), window);
   attachSaikujo(document, window.fetch.bind(window), window);
 }
+
+// Keep registration data in this page only. Confirmation never supplies
+// ordinary session cookies. Heimdall checks the subsequent sign-in afresh.
+function attachRegistration(doc, win) {
+  const get = id => doc.getElementById(id);
+  const form = get("gate-register");
+  if (!form) return;
+  const confirm = get("gate-confirm");
+  const status = get("registration-status");
+  let busy = false;
+  let email = "";
+  async function submit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const verifying = event.currentTarget === confirm;
+    const password = get("register-password");
+    const repeat = get("register-repeat");
+    const code = get("register-code");
+    if (!verifying && password.value !== repeat.value) {
+      status.textContent = "The passwords do not match.";
+      return;
+    }
+    if (!verifying && ([...password.value].length < 15 || new TextEncoder().encode(password.value).length > 72)) {
+      status.textContent = "Use at least 15 characters and at most 72 UTF-8 bytes.";
+      return;
+    }
+    if (!verifying) email = get("register-email").value.trim();
+    const body = verifying ? { email, code: code.value }
+      : { email, password: password.value, acceptTerms: get("register-terms").checked };
+    password.value = repeat.value = code.value = "";
+    busy = true;
+    const button = event.currentTarget.querySelector("button");
+    button.disabled = true;
+    status.textContent = "Checking…";
+    try {
+      const result = await win.fetch(verifying ? "/api/bifrost/confirm" : "/api/bifrost/register", {
+        method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      });
+      if (!result.ok || (await result.json()).ok !== true) throw Error();
+      if (verifying) return win.location.replace("/heimdall?confirmed=1");
+      form.hidden = true;
+      confirm.hidden = false;
+      status.textContent = "Check your email for the confirmation code.";
+    } catch {
+      status.textContent = verifying ? "Could not confirm. Check your email code or return to sign-in."
+        : "Could not complete registration. Check your details or return to sign-in.";
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  }
+  form.addEventListener("submit", submit);
+  confirm.addEventListener("submit", submit);
+  win.addEventListener("pagehide", () => { form.reset(); confirm.reset(); email = ""; });
+  win.addEventListener("pageshow", e => { if (e.persisted) win.location.replace("/heimdall"); });
+}
+
+if (typeof document !== "undefined") attachRegistration(document, window);

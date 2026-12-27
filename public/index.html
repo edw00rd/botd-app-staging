@@ -609,6 +609,11 @@ Proprietary software. No source-code license is granted.
         await api("/api/auth/mfa/verify", { method: "POST", body: { ...binding, factorId, code } });
         if (generation !== mfaGeneration) return;
         clearMfaDialog();
+        // Return only to a fixed gate. No arbitrary destination or token handoff.
+        if (location.search === "?from=heimdall") {
+          location.replace("/heimdall");
+          return;
+        }
         try {
           await refreshAccount();
           await processCheckoutReturn();
