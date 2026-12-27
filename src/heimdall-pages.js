@@ -48,7 +48,7 @@ export const HEIMDALL_HTML = head("Heimdall") + `
   <p id="front-door-error" role="alert" class="front-door-error" hidden></p>
   <a id="front-door-continue" class="front-door-continue" href="/" hidden>Continue account verification</a>
   <a id="enter-saikujo" class="front-door-continue" href="/saikujo" hidden>Enter your Saikujō</a>
-  <p class="notice">This review uses the existing account provider. Yggdrasil enrollment is not connected yet.</p>
+  <p class="notice">This review uses the existing account provider. Adult enrollment requires separate approval.</p>
   <noscript><p>JavaScript is required to sign in.</p></noscript>
 </section>` + foot;
 
@@ -64,7 +64,12 @@ export const SAIKUJO_HTML = head("Saikujō") + `
 <section aria-labelledby="workshop-title">
   <h2 id="workshop-title" class="section-title">Your workshop</h2>
   <div class="account-grid">
-    <article><h3>Yggdrasil</h3><p>Identity and lineage connection pending.</p></article>
+    <article id="identity-panel" hidden>
+      <h3>Yggdrasil</h3>
+      <p id="identity-state" role="status">Checking your identity…</p>
+      <button type="button" id="identity-enroll" hidden>Link my adult account</button>
+      <button type="button" id="identity-check">Check enrollment</button>
+    </article>
     <article><h3>Academy</h3><p>Training access not connected.</p></article>
     <article><h3>Playbook Studio</h3><p>Coaching access not connected.</p></article>
   </div>

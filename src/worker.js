@@ -209,6 +209,9 @@ async function routeApiRequest(request, env, ctx, path) {
       return handleBifrostFrontDoor(request, env);
     case "GET /api/auth/session":
       return handleSession(request, env);
+    case "GET /api/bifrost/identity":
+    case "POST /api/bifrost/identity":
+      return handleAdultIdentity(request, env);
     case "POST /api/bifrost/register":
     case "POST /api/bifrost/confirm":
       return registerAtGate(request, env, path);
@@ -609,7 +612,48 @@ async function handleHeimdallPage(request, env, path) {
   });
   appendCookies(headers, cookies);
   const html = entering ? SAIKUJO_HTML : path === "/heimdall/register" ? REGISTRATION_HTML : HEIMDALL_HTML;
-  return new Response(request.method === "HEAD" ? null : html, { headers });
+  const page = entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1"
+    ? html.replace('id="identity-panel" hidden', 'id="identity-panel"') : html;
+  return new Response(request.method === "HEAD" ? null : page, { headers });
+}
+
+/**
+ * A signed-in adult can check their own registry state or explicitly accept
+ * a session-bound approval. No browser-supplied person or family identifiers.
+ * Both the Worker and the registry enforce the current caller's assurance.
+ */
+async function handleAdultIdentity(request, env) {
+  if (!bifrostFrontDoorEnabled(env) || env.FENRIR_ADULT_IDENTITY_REVIEW !== "1") {
+    throw new AppError(404, "not_found", "Not found.");
+  }
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  if (cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]) {
+    throw new AppError(403, "recovery_active", "Finish recovery first.");
+  }
+  const write = request.method === "POST";
+  let challenge = null;
+  if (write) {
+    if (request.headers.get("Origin") !== getAppUrl(env)) throw new AppError(403, "origin_required", "Use your workshop.");
+    if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      throw new AppError(415, "json_required", "Use your workshop.");
+    }
+    const body = await readJson(request);
+    if (Object.keys(body).length !== 1 || typeof body.challenge !== "string" || !isUuid(body.challenge)) {
+      throw new AppError(400, "invalid_confirmation", "Check your enrollment again.");
+    }
+    challenge = body.challenge;
+  }
+  const session = await requireSession(request, env);
+  const result = await supabaseAuthRequest(env, "/rest/v1/rpc/yggdrasil_adult_identity", {
+    method: "POST", accessToken: session.accessToken, body: { p_challenge: challenge }, allowAuthFailure: true,
+  });
+  const value = result.data;
+  const reply = (data, status=200) => jsonResponseWithCookies(data, status, session.cookieHeaders);
+  if (result.response.ok && value?.state === "linked") return reply({ ok: true, state: "linked" });
+  if (!write && result.response.ok && value?.state === "eligible" && isUuid(value.challenge)) {
+    return reply({ ok: true, state: "eligible", challenge: value.challenge });
+  }
+  return reply({ ok: false, state: "unavailable" }, result.response.status >= 500 ? 503 : 403);
 }
 
 async function handleSignin(request, env) {

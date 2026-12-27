@@ -70,7 +70,7 @@ export function sessionMessage(payload) {
 const FRONT_DOOR = "/api/bifrost/front-door";
 const observations = Object.freeze({
   "signed-out": { label: "Sign in", message: "Use your existing B.O.T.D. account. No new account is needed." },
-  verified: { label: "Sign-in verified", message: "Heimdall accepted this site's session. Your Yggdrasil identity is not yet connected." },
+  verified: { label: "Sign-in verified", message: "Heimdall accepted this site's session. Your workshop checks your identity separately." },
   "mfa-pending": { label: "Verification required", message: "Complete two-step verification in the existing secure flow, then return here and check sign-in." },
   recovery: { label: "Recovery in progress", message: "Finish or cancel account recovery before signing in." },
   denied: { label: "Access not verified", message: "This session cannot enter Command Center. Use the existing account security flow." },
@@ -355,3 +355,60 @@ function attachRegistration(doc, win) {
 }
 
 if (typeof document !== "undefined") attachRegistration(document, window);
+
+// A permit is tied to the current server session. Never persist its challenge,
+// send a person ID, or automatically retry an uncertain enrollment.
+function attachAdultIdentity(doc, win) {
+  const panel = doc.getElementById("identity-panel");
+  if (!panel || panel.hidden) return;
+  const status = doc.getElementById("identity-state");
+  const enroll = doc.getElementById("identity-enroll");
+  const check = doc.getElementById("identity-check");
+  let generation = 0;
+  let challenge = null;
+  function clear() {
+    generation++;
+    challenge = null;
+    enroll.hidden = true;
+    check.disabled = false;
+    status.textContent = "Check your enrollment.";
+  }
+  async function observe(write) {
+    if (check.disabled || (write && !challenge)) return;
+    const body = write ? JSON.stringify({challenge}) : undefined;
+    clear();
+    const current = generation;
+    check.disabled = true;
+    status.textContent = write ? "Linking your account…" : "Checking your identity…";
+    try {
+      const result = await win.fetch("/api/bifrost/identity", {
+        method: write ? "POST" : "GET", credentials: "same-origin", redirect: "error", cache: "no-store",
+        headers: {"Content-Type":"application/json"}, body
+      });
+      const data = result.ok ? await result.json() : null;
+      if (current !== generation) return;
+      if (data?.ok && data.state === "linked") {
+        status.textContent = "Your adult account is linked to Yggdrasil.";
+      } else if (!write && data?.ok && data.state === "eligible" && data.challenge) {
+        challenge = data.challenge;
+        status.textContent = "Link this account to a permanent identity. This does not enroll children or grant app access.";
+        enroll.hidden = false;
+      } else throw Error();
+    } catch {
+      if (current === generation) status.textContent = write
+        ? "Link could not be confirmed. Check enrollment again."
+        : "Enrollment unavailable. A fresh sign-in and pilot approval may be required.";
+    } finally {
+      if (current === generation) check.disabled = false;
+    }
+  }
+  enroll.addEventListener("click", () => observe(true));
+  check.addEventListener("click", () => observe(false));
+  win.addEventListener("pagehide", clear);
+  doc.addEventListener("visibilitychange", () => {
+    if (doc.visibilityState === "hidden") clear();
+    else void observe(false);
+  });
+  void observe(false);
+}
+if (typeof document !== "undefined") attachAdultIdentity(document, window);
