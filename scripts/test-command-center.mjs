@@ -202,14 +202,105 @@ test("actual Worker MFA pending shape is not misreported as a logged-out account
   assert.match(sessionMessage({ok:true,authenticated:false,mfaPending:true,mfaEnabled:true}),/Additional verification/);
 });
 
-test("static portal has fixed links, disabled unnamed credential inputs and explicit connection limitations", async () => {
+test("static portal has fixed links, no credential fields and explicit connection limitations", async () => {
   const html=await fs.readFile(path.join(root,"public/command-center.html"),"utf8");
   assert.match(html,/https:\/\/academy\.botdhockey\.com\//);
   assert.match(html,/class="app-card playbook" href="\/"/);
   assert.match(html,/does not yet unify/);
   assert.match(html,/Not connected/);
-  assert.match(html,/<form[^>]+method="post"[^>]+action="\/api\/bifrost\/front-door"[^>]+hidden/);
-  for(const input of html.matchAll(/<input\b[^>]+>/g)){
-    assert.match(input[0],/disabled/);assert.doesNotMatch(input[0],/\sname=/);
+  assert.doesNotMatch(html, /<form\b|type="password"|<input\b/i);
+  assert.doesNotMatch(html, /href="\/heimdall"/);
+});
+
+test("only Heimdall owns credential inputs and both switches control the portal link", async () => {
+  const { env } = fixture();
+  for (const shared of ["0", "1"]) {
+    for (const gate of ["0", "1"]) {
+      env.FENRIR_SHARED_AUTH_REVIEW = shared;
+      env.FENRIR_BIFROST_FRONT_DOOR_REVIEW = gate;
+      const enabled = shared === "1" && gate === "1";
+      for (const path of ["/command-center", "/command-center.html", "/command-center/"]) {
+        const response = await route(env, path);
+        assert.equal(response.status, 200);
+        assert.match(response.headers.get("Cache-Control"), /no-store/);
+        const html = await response.text();
+        assert.doesNotMatch(html, /<form\b|<input\b/i);
+        assert.equal(html.includes('href="/heimdall"'), enabled);
+      }
+      const page = await route(env, "/heimdall");
+      assert.equal(page.status, enabled ? 200 : 404);
+      if (!enabled) continue;
+      const html = await page.text();
+      assert.match(html, /<form[^>]+method="post"[^>]+action="\/api\/bifrost\/front-door"[^>]+hidden/);
+      const inputs = html.match(/<input\b[^>]+>/g);
+      assert.equal(inputs.length, 2);
+      for (const input of inputs) {
+        assert.match(input, /disabled/);
+        assert.doesNotMatch(input, /\sname=/);
+      }
+    }
+  }
+});
+
+test("legacy portal suppresses duplicate checks and ignores a stale result after restore", async () => {
+  const events = {}, calls = [], pending = [];
+  const button = { addEventListener(name, fn) { events[name] = fn; } };
+  const status = {};
+  const doc = { getElementById(id) {
+    return id === "check-session" ? button : id === "session-status" ? status : null;
+  }};
+  attachSessionCheck(doc, (url, options) => {
+    calls.push({url, options});
+    return new Promise(resolve => pending.push(resolve));
+  }, { addEventListener(name, fn) { events[name] = fn; } });
+  assert.equal(calls.length, 0);
+  const first = events.click();
+  await events.click();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {url: "/api/auth/session", options: {
+    method: "GET", credentials: "same-origin", cache: "no-store",
+    redirect: "error", headers: {Accept: "application/json"}
+  }});
+  events.pagehide();
+  events.pageshow({persisted:true});
+  const second = events.click();
+  pending[0](Response.json({ok:true, authenticated:true, user:{id:"old"}}));
+  await first;
+  assert.equal(button.disabled, true);
+  assert.match(status.textContent, /Checking/);
+  pending[1](Response.json({ok:true, authenticated:false}));
+  await second;
+  assert.equal(button.disabled, false);
+  assert.match(status.textContent, /No active sign-in/);
+});
+
+test("rendered portal uses a manual session check with either gate setting", async () => {
+  const { env } = fixture();
+  env.FENRIR_SHARED_AUTH_REVIEW = "1";
+  for (const flag of ["0", "1"]) {
+    env.FENRIR_BIFROST_FRONT_DOOR_REVIEW = flag;
+    const html = await (await route(env, "/command-center")).text();
+    const events = {}, calls = [];
+    const elements = new Map();
+    for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
+      elements.set(id, { dataset: {}, addEventListener(name, fn) { events[id + ":" + name] = fn; } });
+    }
+    const doc = { getElementById: id => elements.get(id),
+      addEventListener(name, fn) { events[name] = fn; } };
+    const win = { addEventListener(name, fn) { events[name] = fn; } };
+    attachSessionCheck(doc, async (url, options) => {
+      calls.push([url, options.method]);
+      return Response.json({ok:true, authenticated:true, user:{id:"private-id"}, mfaEnabled:true});
+    }, win);
+    assert.deepEqual(calls, []);
+    await events["check-session:click"]();
+    assert.deepEqual(calls, [["/api/auth/session", "GET"]]);
+    assert.equal(elements.get("session-label").dataset.state, "recognized");
+    assert.equal(elements.get("session-label").hidden, false);
+    assert.doesNotMatch(elements.get("session-status").textContent, /private-id/);
+    doc.visibilityState = "hidden";
+    events.visibilitychange();
+    assert.equal(elements.get("session-label").dataset.state, "unchecked");
+    assert.equal(calls.length, 1);
   }
 });
