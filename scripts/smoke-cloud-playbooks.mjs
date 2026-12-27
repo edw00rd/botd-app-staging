@@ -7,7 +7,7 @@ const root=path.resolve(path.dirname(new URL(import.meta.url).pathname),"..");
 const source=fs.readFileSync(path.join(root,"src/worker.js"),"utf8")
   .replace(/^import APP_HTML from .*?;\s*/, 'const APP_HTML="<body>__BOTD_ACCOUNT_ID__</body>";\n')
   + "\nexport {handleCloudPlaybooks};\n";
-const temp=path.join(root,`.cloud-smoke-${process.pid}.mjs`);
+const temp=path.join(root,"src",`.cloud-smoke-${process.pid}.mjs`);
 fs.writeFileSync(temp,source);
 let originalFetch=globalThis.fetch;
 try {
