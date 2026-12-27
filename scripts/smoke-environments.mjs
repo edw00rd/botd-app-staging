@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 const root=path.resolve(new URL('..',import.meta.url).pathname);
-const temp=path.join(root,`.environment-smoke-${process.pid}.mjs`);
+const temp=path.join(root,"src",`.environment-smoke-${process.pid}.mjs`);
 fs.writeFileSync(temp,fs.readFileSync(path.join(root,'src/worker.js'),'utf8').replace(/^import APP_HTML from .*?;\s*/, 'const APP_HTML="<!doctype html><body>__BOTD_ACCOUNT_ID__</body>";\n')+'\nexport {assertStripeConfig,isExpectedPrice,environmentLabel};');
 const original=globalThis.fetch;
 let networkCalls=0;
