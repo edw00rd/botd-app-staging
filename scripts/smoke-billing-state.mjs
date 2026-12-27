@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const sourcePath = path.join(root, "src/worker.js");
-const temporaryPath = path.join(root, `.worker-billing-smoke-${process.pid}.mjs`);
+const temporaryPath = path.join(root,"src", `.worker-billing-smoke-${process.pid}.mjs`);
 let source = fs.readFileSync(sourcePath, "utf8");
 source = source.replace(
   /^import APP_HTML from .*?;\s*/,
