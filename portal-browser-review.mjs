@@ -78,7 +78,15 @@ try {
         await page.locator("#front-door-password:enabled").waitFor();
         assert.equal(page.url(),origin+"/heimdall");
       } else {
-        for(const path of ["/heimdall","/saikujo"]) assert.equal((await page.goto(origin+path)).status(),404);
+        // A top-level empty 404 can become Chrome's internal error page.
+        // Check the raw response status and body from the portal instead.
+        for(const path of ["/heimdall","/saikujo"]) {
+          const result = await page.evaluate(async path=>{
+            const response = await fetch(path,{redirect:"error",cache:"no-store"});
+            return [response.status,await response.text()];
+          },path);
+          assert.deepEqual(result,[404,""]);
+        }
       }
       await page.goto(origin+"/");
       await page.locator("#signinForm").waitFor({state:"attached"});
