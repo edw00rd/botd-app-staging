@@ -1,6 +1,7 @@
 // Copyright 2026 FENRIR LLC. Offline staging navigation and signed-out checks.
-// Chrome sees native page loads, CSP and redirects. Every request
-// is intercepted. No network fallback, external auth, or account writes.
+// Chrome sees native page loads, CSP and redirects. Only loopback
+// is permitted. No network fallback, external auth, or account writes.
+import {createServer} from "node:http";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
@@ -8,7 +9,7 @@ import { chromium } from "playwright-core";
 
 const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8")).vars;
 assert.equal(config.ENVIRONMENT, "staging");
-const origin = config.APP_URL;
+const app = config.APP_URL;
 const types = new Map([["html","text/html"],["js","text/javascript"],["css","text/css"],["webp","image/webp"]]);
 const ASSETS = {
   fetch(request) {
@@ -31,31 +32,49 @@ globalThis.fetch = async () => {
   errors.push("provider request");
   throw Error("No remote requests in browser checks");
 };
-const browser = await chromium.launch({executablePath: process.env.CHROME_BIN,headless:true});
+// Native loopback keeps the second request of a redirect inside the fixture.
+const browser = await chromium.launch({executablePath: process.env.CHROME_BIN,headless:true,
+  args:["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
+let active, origin;
+const server = createServer(async (req,res)=>{
+  try {
+    assert.equal(req.headers.host,new URL(origin).host);
+    const url = new URL(req.url,origin);
+    assert.equal(url.origin,origin);
+    assert.equal(req.method,"GET");
+    if(url.pathname.startsWith("/api/")) active.calls.push(url.pathname);
+    const response = await worker.fetch(new Request(app+url.pathname+url.search),active.env,{});
+    const headers=Object.fromEntries(response.headers);
+    delete headers["set-cookie"];
+    if(headers.location) {
+      const destination=new URL(headers.location,app);
+      assert.equal(destination.origin,app);
+      headers.location=destination.pathname+destination.search;
+      active.redirects.push([response.status,headers.location]);
+    }
+    res.writeHead(response.status,headers).end(Buffer.from(await response.arrayBuffer()));
+  } catch(e) {
+    errors.push(e.name);
+    res.writeHead(500).end();
+  }
+});
+await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+origin="http://127.0.0.1:"+server.address().port;
 try {
   for (const width of [390,1280]) {
     for (const enabled of [false,true]) {
       const env = {...config, ASSETS, SUPABASE_PUBLISHABLE_KEY:"sb_publishable_fixture_only_not_real",
         FENRIR_SHARED_AUTH_REVIEW:enabled?"1":"0", FENRIR_BIFROST_FRONT_DOOR_REVIEW:enabled?"1":"0"};
-      const context = await browser.newContext({viewport:{width,height:844},serviceWorkers:"block"});
+      const context = await browser.newContext({viewport:{width,height:844},isMobile:width===390,hasTouch:width===390,serviceWorkers:"block"});
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
       page.on("pageerror",e=>errors.push(e.name));
       const calls = [];
-      await context.route("**/*",async route=>{
-        const request = route.request();
-        const url = new URL(request.url());
-        if(url.origin!==origin || request.method()!=="GET"){
-          errors.push("unexpected origin or method");
-          return route.abort();
-        }
-        if(url.pathname.startsWith("/api/")) calls.push(url.pathname);
-        const response = await worker.fetch(new Request(url, {headers:request.headers()}),env,{});
-        const headers = Object.fromEntries(response.headers);
-        delete headers["set-cookie"];
-        if(headers.location) headers.location = new URL(headers.location,origin).href;
-        const bytes = Buffer.from(await response.arrayBuffer());
-        await route.fulfill({status:response.status,headers,body:bytes});
+      active = {env,calls,redirects:[]};
+      await context.route("**/*", route => {
+        if(new URL(route.request().url()).origin === origin) return route.continue();
+        errors.push("external request");
+        return route.abort();
       });
       const portal = await page.goto(origin+"/command-center");
       assert.equal(portal.status(),200);
@@ -75,6 +94,7 @@ try {
         await page.locator('a[href="/heimdall/register"]').click();
         await page.locator("#gate-register").waitFor();
         await page.goto(origin+"/saikujo");
+        assert.deepEqual(active.redirects,[[303,"/heimdall"]]);
         await page.locator("#front-door-password:enabled").waitFor();
         assert.equal(page.url(),origin+"/heimdall");
       } else {
@@ -103,4 +123,4 @@ try {
       await context.close();
     }
   }
-} finally { await browser.close(); }
+} finally { server.close(); await browser.close(); }
