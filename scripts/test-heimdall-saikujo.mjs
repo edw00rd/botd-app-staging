@@ -278,3 +278,39 @@ test("profile rejects pending MFA and reports stale edits without exposing data"
     assert.deepEqual(await response.json(),{ok:false});
   },{profile:()=>Response.json({state:"conflict",...fields})});
 });
+
+test("clean staging homepage opens Heimdall and keeps the Playbook account controls", async () => {
+  const shell = await fs.readFile(new URL("../public/index.html", import.meta.url), "utf8");
+  const ASSETS = {fetch(req) {
+    assert.equal(new URL(req.url).pathname, "/index.html");
+    return new Response(req.method === "HEAD" ? null : shell, {headers:{"Content-Type":"text/html"}});
+  }};
+  for (const path of ["/", "/index.html"]) {
+    const config = {...env,ASSETS};
+    const response = await route(path,{config});
+    assert.equal(response.status,200);
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    const html = await response.text();
+    assert.equal(html.split('id="workshop-entry"').length,2);
+    assert.match(html,/href="\/heimdall">Sign in</);
+    assert.match(html,/href="\/heimdall\/register">Create an adult account</);
+    assert.match(html,/href="\/heimdall">Open my Saikujō</);
+    for (const id of ["signinForm","signupForm","mfaDialog","recoveryView"]) assert.ok(html.includes('id="'+id+'"'),id);
+    assert.equal(html.slice(html.indexOf("<script")),shell.slice(shell.indexOf("<script")));
+    assert.equal(await (await route(path,{config,method:"HEAD"})).text(),"");
+  }
+});
+
+test("gate-off, production, MFA, billing, recovery and signup callbacks preserve the legacy page", async () => {
+  const shell=await fs.readFile(new URL("../public/index.html", import.meta.url),"utf8");
+  const ASSETS={fetch:()=>new Response(shell)};
+  const baseline=await (await route("/",{config:{...env,ASSETS,FENRIR_SHARED_AUTH_REVIEW:"0"}})).text();
+  assert.ok(!baseline.includes("workshop-entry"));
+  assert.equal(await (await route("/",{config:{...env,ASSETS,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"0"}})).text(),baseline);
+  for (const query of ["from=heimdall","mode=recovery","plan=monthly","action=signup","auth=confirmed","return=https://example.invalid"]) {
+    assert.equal(await (await route("/?"+query,{config:{...env,ASSETS}})).text(),baseline);
+  }
+  const production={...env,ASSETS,ENVIRONMENT:"production",APP_URL:"https://app.botdhockey.com",
+    SUPABASE_URL:"https://stcobnlzdbkoakgvfaez.supabase.co",FENRIR_SHARED_AUTH_REVIEW:"0"};
+  assert.equal(await (await route("/",{config:production})).text(),shell);
+});
