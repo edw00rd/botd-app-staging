@@ -322,7 +322,7 @@ async function handleHealth(env) {
  * session or grants guardian, pilot, paid, or companion access.
  */
 async function registerAtGate(request, env, path) {
-  if (!bifrostFrontDoorEnabled(env)) throw new AppError(404, "not_found", "Not found.");
+  if (!signupAtGateEnabled(env)) throw new AppError(404, "not_found", "Not found.");
   if (request.headers.get("Origin") !== getAppUrl(env)) throw new AppError(403, "origin_required", "Use Heimdall.");
   if (request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
     throw new AppError(415, "json_required", "Use Heimdall.");
@@ -350,7 +350,21 @@ async function registerAtGate(request, env, path) {
   return jsonResponse({ ok: true }, 200);
 }
 
+// Staging has one enrollment path. Old browser tabs and direct requests must
+// never fall through to the legacy handler, even when the front door is off.
+// Provider-level signup control is still required for direct Supabase clients.
+function signupAtGateEnabled(env) {
+  return bifrostFrontDoorEnabled(env) && env.FENRIR_SIGNUP_REVIEW === "1";
+}
+
+function requireLegacyRegistration(env) {
+  if (!isLive(env)) {
+    throw new AppError(403, "registration_closed", "Registration through Playbook Studio is closed. Existing accounts can still sign in.");
+  }
+}
+
 async function handleSignup(request, env, gate = false) {
+  if (!gate) requireLegacyRegistration(env);
   assertSupabaseAuthConfig(env);
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
@@ -599,7 +613,7 @@ async function inspectBifrostSession(request, env) {
  */
 async function handleHeimdallPage(request, env, path) {
   const entering = path === "/saikujo" || path === "/saikujo.html";
-  if (!bifrostFrontDoorEnabled(env)) {
+  if (!bifrostFrontDoorEnabled(env) || (path === "/heimdall/register" && !signupAtGateEnabled(env))) {
     return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   }
   let cookies = [];
@@ -619,6 +633,9 @@ async function handleHeimdallPage(request, env, path) {
     ? html.replace('id="identity-panel" hidden', 'id="identity-panel"') : html;
   if (entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1" && env.FENRIR_PRIVATE_PROFILE_REVIEW === "1") {
     page = page.replace('id="private-profile"', 'id="private-profile" data-enabled="1"');
+  }
+  if (!signupAtGateEnabled(env)) {
+    page = page.replace('<a href="/heimdall/register">Create an adult account</a>', "");
   }
   return new Response(request.method === "HEAD" ? null : page, { headers });
 }
@@ -791,6 +808,7 @@ async function handleSignout(request, env) {
 }
 
 async function handleResendConfirmation(request, env) {
+  requireLegacyRegistration(env);
   assertSupabaseAuthConfig(env);
   const body = await readJson(request);
   const email = normalizeEmail(body.email);
@@ -1264,6 +1282,12 @@ async function handleAuthConfirmation(request, env) {
     return redirectResponse(`${getAppUrl(env)}/?auth_error=invalid_link`);
   }
 
+  // Suppress explicit enrollment callbacks during a hold without consuming
+  // their tokens. Recovery and ordinary sign-in use separate provider types.
+  if (!isLive(env) && !signupAtGateEnabled(env) && (type === "signup" || type === "invite")) {
+    return redirectResponse(getAppUrl(env) + "/?auth_error=invalid_link");
+  }
+
   // In shared review mode do not consume the legacy recovery link or adopt
   // a URL token. The existing eight-digit email code is the supported path.
   if (sharedAuthReview(env) && type === "recovery") {
@@ -1388,7 +1412,7 @@ function renderAccountScopedApplication(template, userId) {
 // Offer the shared gate only on clean staging visits. Keep the existing
 // account controls and all callback routes intact, including fragment-based
 // recovery (URL fragments never reach the Worker). Never forward a return URL.
-function addWorkshopEntry(html) {
+function addWorkshopEntry(html, env) {
   const start = html.indexOf('<div class="pitch">');
   const end = html.indexOf('<div class="auth-side">', start);
   if (start < 0 || end <= start) return html;
@@ -1398,7 +1422,7 @@ function addWorkshopEntry(html) {
     <p>Sign in through Heimdall to set up your private hockey profile.</p>
     <nav aria-label="Workshop account" style="display:flex;gap:12px;flex-wrap:wrap">
       <a class="btn primary" href="/heimdall">Sign in</a>
-      <a class="btn" href="/heimdall/register">Create an adult account</a>
+      ${signupAtGateEnabled(env) ? '<a class="btn" href="/heimdall/register">Create an adult account</a>' : ""}
     </nav>
     <p>Already have a B.O.T.D. account? Use your existing sign-in.</p>
   </div>`;
@@ -1461,7 +1485,8 @@ async function serveAssetAt(request, env, assetPath, options = {}) {
   if (assetPath === "/index.html" && request.method !== "HEAD" && asset.status === 200 && !isLive(env)) {
     const html = await asset.text();
     const showEntry = bifrostFrontDoorEnabled(env) && !new URL(request.url).search;
-    body = environmentLabel(showEntry ? addWorkshopEntry(html) : html, env);
+    const studio = html.replace("Sign in or create your account", "Sign in");
+    body = environmentLabel(showEntry ? addWorkshopEntry(studio, env) : studio, env);
     headers.delete("Content-Length"); headers.delete("ETag"); headers.delete("Content-Encoding");
   }
   return new Response(body, {

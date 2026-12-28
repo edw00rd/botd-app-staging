@@ -29,6 +29,9 @@ Proprietary software. No source-code license is granted.
     button:disabled{cursor:wait;opacity:.62}
     a{color:#8ee8ff}
     .hidden{display:none!important}
+    body[data-botd-environment="staging"] .auth-side .tabs,
+    body[data-botd-environment="staging"] #signupForm,
+    body[data-botd-environment="staging"] #resendButton{display:none!important}
     .page{min-height:100%;display:flex;flex-direction:column}
     .masthead{height:64px;display:flex;align-items:center;gap:8px;padding:6px clamp(10px,2vw,24px);border-bottom:1px solid rgba(112,171,207,.25);background:rgba(4,15,25,.94);backdrop-filter:blur(16px);position:sticky;top:0;z-index:20;overflow:hidden}
     .mark{width:44px;height:44px;flex:0 0 44px;object-fit:contain;filter:drop-shadow(0 5px 12px rgba(0,0,0,.5))}
@@ -638,7 +641,7 @@ Proprietary software. No source-code license is granted.
     elements.securityButton.addEventListener("click", () => openMfa(false));
 
     function switchAuth(mode, clearNotice = true) {
-      const signup = mode === "signup";
+      const signup = mode === "signup" && document.body.dataset.botdEnvironment !== "staging";
       elements.signinTab.classList.toggle("active", !signup);
       elements.signupTab.classList.toggle("active", signup);
       elements.signinForm.classList.toggle("hidden", signup);

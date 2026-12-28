@@ -22,7 +22,7 @@ const refresh = "__Host-botd_refresh=fixture-refresh";
 const env = {
   ENVIRONMENT: "staging", APP_URL: app, SUPABASE_URL: database,
   SUPABASE_PUBLISHABLE_KEY: "sb_publishable_fixture_only_not_real",
-  FENRIR_SHARED_AUTH_REVIEW: "1", FENRIR_BIFROST_FRONT_DOOR_REVIEW: "1",
+  FENRIR_SHARED_AUTH_REVIEW: "1", FENRIR_BIFROST_FRONT_DOOR_REVIEW: "1", FENRIR_SIGNUP_REVIEW: "1",
   ASSETS: { fetch() { throw Error("Heimdall pages must not be public assets"); } }
 };
 const route = (path, { method="GET", cookie="", config=env, headers={}, body } = {}) =>
@@ -40,6 +40,7 @@ async function withProvider(callback, options={}) {
     if (u.pathname === "/auth/v1/token" && u.search.includes("grant_type=")) {
       return Response.json({ user, access_token: "fixture-rotated-access", refresh_token: "fixture-rotated-refresh", expires_in: 3600 });
     }
+    if (u.pathname === "/auth/v1/signup" && options.signup) return options.signup(init);
     if (u.pathname === "/auth/v1/user") {
       return options.invalid ? Response.json({}, {status:401}) : Response.json(user);
     }
@@ -240,7 +241,7 @@ const edit = {method:"POST", headers:{Origin:app,"Content-Type":"application/jso
 
 test("profile is disabled by default and rejects foreign, unbound or overposted edits before RPC", async () => {
   await withProvider(async calls => {
-    for (const flag of Object.keys(profileConfig).filter(key=>key.startsWith("FENRIR_"))) {
+    for (const flag of Object.keys(profileConfig).filter(key=>key.startsWith("FENRIR_") && key !== "FENRIR_SIGNUP_REVIEW")) {
       assert.equal((await route(profilePath,{...edit,config:{...profileConfig,[flag]:"0"}})).status,404);
     }
     assert.equal((await route(profilePath,{...edit,headers:{Origin:"https://example.invalid"}})).status,403);
@@ -313,4 +314,98 @@ test("gate-off, production, MFA, billing, recovery and signup callbacks preserve
   const production={...env,ASSETS,ENVIRONMENT:"production",APP_URL:"https://app.botdhockey.com",
     SUPABASE_URL:"https://stcobnlzdbkoakgvfaez.supabase.co",FENRIR_SHARED_AUTH_REVIEW:"0"};
   assert.equal(await (await route("/",{config:production})).text(),shell);
+});
+
+const signupPost = {
+  method: "POST", headers: { Origin: app, "Content-Type": "application/json" },
+  body: JSON.stringify({email:user.email, password:"fixture-password-only", acceptTerms:true})
+};
+
+test("staging signup requires three explicit switches and never uses legacy signup", async () => {
+  for (const shared of ["0","1"]) for (const door of ["0","1"]) {
+    for (const signup of [undefined,"0","1","true",1]) {
+      const config = { ...env, FENRIR_SHARED_AUTH_REVIEW:shared,
+        FENRIR_BIFROST_FRONT_DOOR_REVIEW:door, FENRIR_SIGNUP_REVIEW:signup };
+      const open = shared === "1" && door === "1" && signup === "1";
+      await withProvider(async calls => {
+        for (const path of ["/api/auth/signup","/api/auth/signup/","/api/auth/resend"]) {
+          const response = await route(path,{...signupPost,config});
+          assert.equal(response.status,403);
+          assert.equal((await response.json()).error,"registration_closed");
+          assert.equal(response.headers.get("set-cookie"),null);
+        }
+        for (const path of ["/heimdall/register","/heimdall/%72egister/"]) {
+          assert.equal((await route(path,{config})).status,open ? 200 : 404);
+          assert.equal((await route(path,{config,method:"HEAD"})).status,open ? 200 : 404);
+        }
+        const page = await (await route("/heimdall",{config})).text();
+        assert.equal(page.includes('href="/heimdall/register"'),open);
+        if (!open) {
+          for (const path of ["/api/bifrost/register","/api/bifrost/confirm"]) {
+            assert.equal((await route(path,{...signupPost,config})).status,404);
+          }
+          for (const type of ["signup","invite"]) {
+            const r = await route("/auth/confirm?token_hash=fixture&type="+type,{config});
+            assert.match(r.headers.get("location"),/auth_error=invalid_link/);
+          }
+        }
+        assert.deepEqual(calls,[]);
+        if (open) {
+          assert.equal((await route("/api/bifrost/register",{...signupPost,config})).status,200);
+          assert.deepEqual(calls.map(c=>c.split("?")[0]),["/auth/v1/signup"]);
+        }
+      },{signup:()=>Response.json({id:user.id})});
+    }
+  }
+});
+
+test("closing signup preserves recovery, sign-in and MFA checks during fallback", async () => {
+  for (const door of ["0","1"]) {
+    const config={...env,FENRIR_SIGNUP_REVIEW:"0",FENRIR_BIFROST_FRONT_DOOR_REVIEW:door};
+    const recovery=await route("/auth/confirm?token_hash=fixture&type=recovery",{config});
+    assert.equal(recovery.headers.get("location"),app+"/account-recovery");
+    await withProvider(async()=>{
+      const session=await route("/api/auth/session",{config,cookie:access});
+      assert.equal((await session.json()).authenticated,true);
+    });
+    await withProvider(async()=>{
+      for (const path of ["/api/auth/session","/api/account"]) {
+        const data=await (await route(path,{config,cookie:access})).json();
+        assert.equal(data.authenticated,false);
+        assert.equal(data.mfaPending,true);
+      }
+      const blocked=await route("/api/cloud/playbooks",{config,cookie:access});
+      assert.equal(blocked.status,403);
+      assert.equal((await blocked.json()).error,"mfa_required");
+    },{assurance:pending});
+  }
+});
+
+test("closed staging hides registration on the home page and ignores old signup links",async()=>{
+  const shell=await fs.readFile(new URL("../public/index.html",import.meta.url),"utf8");
+  const config={...env,FENRIR_SIGNUP_REVIEW:"0",ASSETS:{fetch:()=>new Response(shell)}};
+  for (const path of ["/","/index.html","/?action=signup"]) {
+    const html=await (await route(path,{config})).text();
+    assert.ok(html.includes('data-botd-environment="staging"'));
+    assert.ok(html.includes('document.body.dataset.botdEnvironment !== "staging"'));
+    assert.doesNotMatch(html,/href="\/heimdall\/register"|Sign in or create your account/);
+  }
+});
+
+test("production keeps the original signup contract without contacting live services",async()=>{
+  const origin="https://app.botdhockey.com";
+  const config={...env,ENVIRONMENT:"production",APP_URL:origin,
+    SUPABASE_URL:"https://stcobnlzdbkoakgvfaez.supabase.co",FENRIR_SHARED_AUTH_REVIEW:"0",FENRIR_SIGNUP_REVIEW:"0"};
+  const original=globalThis.fetch;
+  let requested=false;
+  globalThis.fetch=async url=>{
+    assert.equal(new URL(url).pathname,"/auth/v1/signup");
+    requested=true;
+    return Response.json({id:user.id});
+  };
+  try {
+    const response=await route("/api/auth/signup",{...signupPost,config,headers:{...signupPost.headers,Origin:origin}});
+    assert.equal(response.status,200);
+    assert.equal(requested,true);
+  } finally { globalThis.fetch=original; }
 });

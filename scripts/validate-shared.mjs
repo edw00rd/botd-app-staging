@@ -220,7 +220,7 @@ for(const html of [app,shell]){const scripts=[...html.matchAll(/<script>([\s\S]*
 for(const [mode,url,ref] of [['staging','https://staging.botdhockey.com','dolbsnodupgppvwnnlgd'],['production','https://app.botdhockey.com','stcobnlzdbkoakgvfaez']]) {
  const c=JSON.parse(read(mode==='staging'?'wrangler.jsonc':'wrangler.production.jsonc'));
  assert.equal(c.name,'botd-app-'+mode);assert.equal(c.main,'src/worker.js');assert.equal(c.workers_dev,false);assert.equal(c.preview_urls,false);assert.equal(c.keep_vars,true);
- assert.deepEqual(c.vars,{ENVIRONMENT:mode,APP_URL:url,SUPABASE_URL:`https://${ref}.supabase.co`});
+ assert.deepEqual(c.vars,{...(mode==='staging'?{FENRIR_SIGNUP_REVIEW:'0'}:{}),ENVIRONMENT:mode,APP_URL:url,SUPABASE_URL:`https://${ref}.supabase.co`});
 }
 assert.equal(JSON.parse(read('package.json')).version,'6.8.2');
 
