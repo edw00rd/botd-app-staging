@@ -409,3 +409,35 @@ test("production keeps the original signup contract without contacting live serv
     assert.equal(requested,true);
   } finally { globalThis.fetch=original; }
 });
+
+// Exercise the actual staging configuration with a simulated provider.
+test("staging retains shared assurance across the release gate", async () => {
+  const { vars } = JSON.parse(await fs.readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+  const config = { ...env, ...vars };
+  assert.equal(vars.FENRIR_SHARED_AUTH_REVIEW, "1");
+  assert.equal(vars.FENRIR_SIGNUP_REVIEW, "0");
+  assert.equal(vars.FENRIR_BIFROST_FRONT_DOOR_REVIEW, "1");
+  assert.equal((await route("/heimdall", {config})).status, 200);
+  for(const path of ["/api/bifrost/identity","/api/bifrost/profile"]){
+   assert.equal((await route(path,{config,cookie:access})).status,404,path);
+  }
+  await withProvider(async calls=>{
+   const res=await route("/api/auth/session",{config,cookie:access});
+   assert.equal((await res.json()).authenticated,true);
+   assert(calls.includes("/rest/v1/rpc/fenrir_playbook_assurance"));
+  });
+  await withProvider(async calls=>{
+   for(const path of ["/api/auth/session","/api/account"]) {
+     const res=await route(path,{config,cookie:access});
+     const data=await res.json();
+     assert.equal(data.authenticated,false);
+     assert.equal(data.mfaPending,true);
+   }
+   for(const method of ["GET","POST"]){
+     const res=await route("/api/cloud/playbooks",{config,cookie:access,method,headers:{Origin:app,"X-BOTD-Account":user.id}});
+     assert.equal(res.status,403);
+     assert.equal((await res.json()).error,"mfa_required");
+   }
+   assert(calls.every(p=>["/auth/v1/user","/rest/v1/rpc/fenrir_playbook_assurance"].includes(p)));
+  },{assurance:pending});
+});

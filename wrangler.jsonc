@@ -22,7 +22,11 @@
   ],
   "vars": {
     "ENVIRONMENT": "staging",
+    "FENRIR_SHARED_AUTH_REVIEW": "1",
+    "FENRIR_BIFROST_FRONT_DOOR_REVIEW": "1",
     "FENRIR_SIGNUP_REVIEW": "0",
+    "FENRIR_ADULT_IDENTITY_REVIEW": "0",
+    "FENRIR_PRIVATE_PROFILE_REVIEW": "0",
     "APP_URL": "https://staging.botdhockey.com",
     "SUPABASE_URL": "https://dolbsnodupgppvwnnlgd.supabase.co"
   }
