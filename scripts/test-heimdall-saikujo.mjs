@@ -47,6 +47,7 @@ async function withProvider(callback, options={}) {
     if (u.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
       return options.unavailable ? Response.json({}, {status:503}) : Response.json(options.assurance ?? good);
     }
+    if (u.pathname === "/rest/v1/rpc/yggdrasil_adult_identity" && options.registry) return options.registry(init);
     if (u.pathname === "/rest/v1/rpc/yggdrasil_my_profile" && options.profile) return options.profile(init);
     if (u.pathname === "/auth/v1/logout") return new Response(null, {status:204});
     throw Error("Unexpected fixture request: " + u.pathname);
@@ -460,6 +461,53 @@ test("verified workshop keeps the hearth separate from optional adult enrollment
   const denied = await route("/saikujo");
   assert.equal(denied.status, 303);
   assert.equal(await denied.text(), "");
+});
+
+test("closed workshop reads only the verified caller link and never accepts a challenge", async () => {
+  const path = "/api/bifrost/link-status";
+  const {vars} = JSON.parse(await fs.readFile(new URL("../wrangler.jsonc",import.meta.url),"utf8"));
+  const config = {...env,...vars};
+  assert.equal(config.FENRIR_ADULT_IDENTITY_REVIEW,"0");
+  const registry = init => {
+    assert.deepEqual(JSON.parse(init.body),{p_challenge:null});
+    assert.equal(init.headers.get("Authorization"),"Bearer fixture-access");
+    return Response.json({state:"linked",person:user.id,challenge:user.id});
+  };
+  await withProvider(async calls=>{
+    const r=await route(path+"?actor=ignored&challenge=ignored",{config,cookie:access});
+    assert.equal(r.status,200);
+    assert.match(r.headers.get("Cache-Control"),/no-store/);
+    assert.deepEqual(await r.json(),{state:"linked"});
+    assert.equal(calls.filter(x=>x.includes("yggdrasil")).length,1);
+  },{registry});
+  for(const state of ["eligible","unavailable","unexpected"]) {
+    await withProvider(async ()=>{
+      const r=await route(path,{config,cookie:access});
+      assert.equal(r.status,503);
+      assert.deepEqual(await r.json(),{state:"unconfirmed"});
+    },{registry:()=>Response.json({state,challenge:user.id})});
+  }
+  await withProvider(async calls=>{
+    assert.equal((await route(path,{config})).status,401);
+    assert.equal((await route(path,{config,cookie:access+"; __Host-botd_recovery_access=fixture"})).status,403);
+    assert.equal((await route(path,{config,cookie:access})).status,403);
+    assert.equal((await route(path,{config:{...config,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"0"},cookie:access})).status,404);
+    assert.ok((await route(path,{method:"POST",cookie:access,config})).status>=400);
+    assert.ok(!calls.some(x=>x.includes("yggdrasil")));
+  },{registry,assurance:pending});
+});
+
+test("a hidden workshop drops a late link result",async()=>{
+  let finish;
+  const el={"identity-panel":{hidden:true},"link-status":{},"saikujo-signout":{addEventListener(){}},"saikujo-status":{}};
+  const events={};
+  const doc={visibilityState:"visible",getElementById:id=>el[id],addEventListener:(k,f)=>events[k]=f};
+  attachSaikujo(doc,()=>new Promise(resolve=>finish=resolve),{addEventListener(){}});
+  doc.visibilityState="hidden";
+  events.visibilitychange();
+  finish(Response.json({state:"linked"}));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.doesNotMatch(el["link-status"].textContent,/is linked/);
 });
 
 test("the hearth can be dismissed, replayed, or left without writing data", async () => {

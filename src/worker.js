@@ -212,6 +212,8 @@ async function routeApiRequest(request, env, ctx, path) {
     case "GET /api/bifrost/profile":
     case "POST /api/bifrost/profile":
       return handleMyProfile(request, env);
+    case "GET /api/bifrost/link-status":
+      return handleLinkStatus(request, env);
     case "GET /api/bifrost/identity":
     case "POST /api/bifrost/identity":
       return handleAdultIdentity(request, env);
@@ -638,6 +640,28 @@ async function handleHeimdallPage(request, env, path) {
     page = page.replace('<a href="/heimdall/register">Create an adult account</a>', "");
   }
   return new Response(request.method === "HEAD" ? null : page, { headers });
+}
+
+/**
+ * The closed workshop may show only the current adult's confirmed link.
+ * A null challenge selects the registry's observation path. Never forward a
+ * challenge or accept an actor from the browser, even during a future pilot.
+ */
+async function handleLinkStatus(request, env) {
+  if (!bifrostFrontDoorEnabled(env)) throw new AppError(404, "not_found", "Not found.");
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  if (cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]) {
+    throw new AppError(403, "recovery_active", "Finish recovery first.");
+  }
+  const session = await requireSession(request, env);
+  const reply = (state, status) => jsonResponseWithCookies({state}, status, session.cookieHeaders);
+  try {
+    const result = await supabaseAuthRequest(env, "/rest/v1/rpc/yggdrasil_adult_identity", {
+      method:"POST", accessToken:session.accessToken, body:{p_challenge:null}, allowAuthFailure:true
+    });
+    if (result.response.ok && result.data?.state === "linked") return reply("linked", 200);
+  } catch { /* Keep the workshop usable when the registry cannot answer. */ }
+  return reply("unconfirmed", 503);
 }
 
 /**

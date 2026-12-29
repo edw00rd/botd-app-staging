@@ -17,6 +17,10 @@ async function exercise(browser, html, width, enabled) {
       body:enabled ? html.replace('id="identity-panel" hidden','id="identity-panel"') : html});
     if (['/command-center.css','/command-center.js','/botd-logo.webp','/baku-hearth-v1.webp'].includes(pathname))
       return route.fulfill({path:'public'+pathname});
+    if (pathname === '/api/bifrost/link-status' && !enabled && request.method()==='GET') {
+      calls.push('status');
+      return route.fulfill({json:{state:'linked'}});
+    }
     if (pathname === '/api/bifrost/identity') {
       calls.push(request.method());
       if (request.method() === 'GET') return route.fulfill({json:{ok:true,state:'eligible',challenge:fixture}});
@@ -30,6 +34,10 @@ async function exercise(browser, html, width, enabled) {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
     [...document.images].every(i=>i.naturalWidth>0)));
   assert.equal(await page.isVisible('.enrollment-held'), !enabled);
+  if (!enabled) {
+    await page.getByText('Your adult account is linked to Yggdrasil.').waitFor();
+    assert.equal(await page.isVisible('#identity-enroll'),false);
+  }
   if (!enabled && process.env.ROOTS_PREVIEW) await page.screenshot({path:'/tmp/roots-'+width+'.png',fullPage:true});
   await page.click('#sit');
   const initial = await page.innerText('#pause-prompt');
@@ -41,7 +49,7 @@ async function exercise(browser, html, width, enabled) {
   for (let i=0;i<3;i++) await page.click('#pause-next');
   assert.equal(await page.isVisible('#pause-room'),false);
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
-  assert.deepEqual(calls, enabled ? ['GET'] : []);
+  assert.deepEqual(calls, enabled ? ['GET'] : ['status']);
   if (enabled) {
     await page.click('#identity-enroll');
     await page.click('#identity-cancel');

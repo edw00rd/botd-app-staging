@@ -10,7 +10,7 @@ const head = title => `<!doctype html>
   <meta name="referrer" content="no-referrer">
   <title>${title} · B.O.T.D. Hockey</title>
   <link rel="stylesheet" href="/command-center.css?v=roots.1">
-  <script type="module" src="/command-center.js?v=roots.1"></script>
+  <script type="module" src="/command-center.js?v=roots.2"></script>
 </head>
 <body>
 <header class="topbar">
@@ -121,7 +121,10 @@ export const SAIKUJO_HTML = head("Saikujō") + `
         </div>
         <button type="button" id="identity-check">Check enrollment</button>
       </div>
-      <p class="enrollment-held">Adult linking is closed. Your sign-in still works.</p>
+      <div class="enrollment-held">
+        <p id="link-status" role="status">Checking your account link…</p>
+        <p>New adult links are closed.</p>
+      </div>
     </article>
     <article>
       <p class="eyebrow">TRAINING</p>

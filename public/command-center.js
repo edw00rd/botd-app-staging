@@ -293,16 +293,43 @@ export function attachSaikujo(document, fetchSession, window) {
   const status = document.getElementById(workshop ? "saikujo-status" : "session-status");
   if (!button || !status) return;
   let busy = false;
+  const link = workshop && document.getElementById("identity-panel")?.hidden
+    ? document.getElementById("link-status") : null;
+  // Discard a late answer after sign-out or a change of tab/account.
+  let revision = 0;
+  function clearLink() {
+    revision++;
+    if (link) link.textContent = "Checking your account link…";
+  }
+  async function refreshLink() {
+    if (!link || busy || document.visibilityState === "hidden") return;
+    const current = ++revision;
+    let linked = false;
+    try {
+      const response = await fetchSession("/api/bifrost/link-status", {
+        credentials:"same-origin", cache:"no-store", redirect:"error"
+      });
+      linked = response.ok && (await response.json())?.state === "linked";
+    } catch { /* A failed lookup says nothing about whether a link exists. */ }
+    if (current === revision) link.textContent = linked
+      ? "Your adult account is linked to Yggdrasil."
+      : "We couldn’t confirm your link. Reload to check again.";
+  }
+  if (link) {
+    window.addEventListener("pagehide", clearLink);
+    void refreshLink();
+  }
   // A tab can request a recheck but it cannot establish an identity.
   const channel = window.BroadcastChannel ? new window.BroadcastChannel("botd-gate") : null;
   async function recheck() {
     if (!workshop || busy) return;
+    clearLink();
     try {
       const response = await fetchSession(FRONT_DOOR, {
         credentials: "same-origin", cache: "no-store", redirect: "error"
       });
       const result = response.ok ? await response.json() : null;
-      if (result?.ok === true && result.state === "verified") return;
+      if (result?.ok === true && result.state === "verified") return refreshLink();
     } catch { /* Re-enter the gate on uncertain status. */ }
     window.location.replace("/heimdall");
   }
@@ -311,11 +338,13 @@ export function attachSaikujo(document, fetchSession, window) {
   };
   if (workshop) document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") void recheck();
+    else clearLink();
   });
   button.addEventListener("click", async () => {
     if (busy) return;
     busy = true;
     button.disabled = true;
+    clearLink();
     status.textContent = "Signing out…";
     try {
       const response = await fetchSession("/api/auth/signout", {
