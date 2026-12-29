@@ -47,6 +47,7 @@ async function withProvider(callback, options={}) {
     if (u.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
       return options.unavailable ? Response.json({}, {status:503}) : Response.json(options.assurance ?? good);
     }
+    if (u.pathname === "/rest/v1/rpc/yggdrasil_adult_identity" && options.identity) return options.identity(init);
     if (u.pathname === "/rest/v1/rpc/yggdrasil_my_profile" && options.profile) return options.profile(init);
     if (u.pathname === "/auth/v1/logout") return new Response(null, {status:204});
     throw Error("Unexpected fixture request: " + u.pathname);
@@ -418,9 +419,36 @@ test("staging retains shared assurance across the release gate", async () => {
   assert.equal(vars.FENRIR_SIGNUP_REVIEW, "0");
   assert.equal(vars.FENRIR_BIFROST_FRONT_DOOR_REVIEW, "1");
   assert.equal((await route("/heimdall", {config})).status, 200);
-  for(const path of ["/api/bifrost/identity","/api/bifrost/profile"]){
-   assert.equal((await route(path,{config,cookie:access})).status,404,path);
-  }
+  assert.equal(vars.FENRIR_ADULT_IDENTITY_REVIEW, "1");
+  assert.equal(vars.FENRIR_PRIVATE_PROFILE_REVIEW, "0");
+  assert.equal((await route("/api/bifrost/profile",{config,cookie:access})).status,404);
+  const identity = "/api/bifrost/identity";
+  const closed = {...config, FENRIR_ADULT_IDENTITY_REVIEW:"0"};
+  assert.equal((await route(identity,{config:closed,cookie:access})).status,404);
+  assert.equal((await route(identity,{config})).status,401);
+  const headers = {Origin:app, "Content-Type":"application/json"};
+  const challenge = "12345678-1234-4234-9234-123456789abc";
+  const post = {config,cookie:access,method:"POST",headers,body:JSON.stringify({challenge})};
+  assert.equal((await route(identity,{...post,config:closed})).status,404);
+  assert.equal((await route(identity,{...post,headers:{...headers,Origin:"https://other.invalid"}})).status,403);
+  assert.equal((await route(identity,{...post,body:JSON.stringify({challenge,actor:user.id})})).status,400);
+  // Only the registry can authorize this session. No permit means no challenge.
+  await withProvider(async () => {
+    const denied = await route(identity,{config,cookie:access});
+    assert.equal(denied.status,403);
+    assert.equal((await denied.json()).challenge,undefined);
+    assert.equal((await route(identity,post)).status,403);
+  },{identity:()=>Response.json({state:"unavailable"})});
+  await withProvider(async () => {
+    const check = await route(identity,{config,cookie:access});
+    assert.deepEqual(await check.json(),{ok:true,state:"eligible",challenge});
+    assert.deepEqual(await (await route(identity,post)).json(),{ok:true,state:"linked"});
+  },{identity:init=>{
+    const {p_challenge} = JSON.parse(init.body);
+    if (p_challenge===null) return Response.json({state:"eligible",challenge});
+    assert.equal(p_challenge,challenge);
+    return Response.json({state:"linked"});
+  }});
   await withProvider(async calls=>{
    const res=await route("/api/auth/session",{config,cookie:access});
    assert.equal((await res.json()).authenticated,true);
