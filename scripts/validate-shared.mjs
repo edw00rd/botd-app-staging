@@ -224,7 +224,7 @@ for(const [mode,url,ref] of [['staging','https://staging.botdhockey.com','dolbsn
      "FENRIR_SHARED_AUTH_REVIEW": "1",
      "FENRIR_BIFROST_FRONT_DOOR_REVIEW": "1",
      "FENRIR_SIGNUP_REVIEW": "0",
-     "FENRIR_ADULT_IDENTITY_REVIEW": "0",
+     "FENRIR_ADULT_IDENTITY_REVIEW": "1",
      "FENRIR_PRIVATE_PROFILE_REVIEW": "0"
    }:{}),ENVIRONMENT:mode,APP_URL:url,SUPABASE_URL:`https://${ref}.supabase.co`});
 }
