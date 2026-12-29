@@ -1,0 +1,29 @@
+name: Disposable workshop browser checks
+on:
+  push:
+    branches: [review/roots-browser-20261228]
+    paths: [.github/workflows/roots-browser.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'edw00rd/botd-app-staging' && github.ref == 'refs/heads/review/roots-browser-20261228'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify reviewed files and run Worker tests
+        run: |
+          sha256sum -c SHA256SUMS.txt
+          node --test scripts/test-command-center.mjs scripts/test-heimdall-saikujo.mjs
+      - name: Isolated mobile and desktop browser fixtures
+        run: |
+          npm install --prefix "$RUNNER_TEMP/roots" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/roots/node_modules"
+          export CHROMIUM_PATH="$(command -v google-chrome)"
+          node scripts/test-roots-browser.cjs
