@@ -481,12 +481,17 @@ function privateProfile(doc, win) {
   return { clear, load: () => sync(false) };
 }
 
-function attachAdultIdentity(doc, win) {
+export function attachAdultIdentity(doc, win) {
   const panel = doc.getElementById("identity-panel");
   if (!panel || panel.hidden) return;
   const status = doc.getElementById("identity-state");
   const enroll = doc.getElementById("identity-enroll");
   const check = doc.getElementById("identity-check");
+  const consent = doc.getElementById("identity-consent");
+  const accept = doc.getElementById("identity-accept");
+  const cancel = doc.getElementById("identity-cancel");
+  // A mixed-version page must never skip the confirmation step.
+  if (!consent || !accept || !cancel) return;
   let generation = 0;
   const profile = doc.getElementById("private-profile")?.dataset.enabled === "1" ? privateProfile(doc, win) : null;
   let challenge = null;
@@ -494,6 +499,7 @@ function attachAdultIdentity(doc, win) {
     generation++;
     profile?.clear();
     challenge = null;
+    consent.hidden = true;
     enroll.hidden = true;
     check.disabled = false;
     status.textContent = "Check your enrollment.";
@@ -517,7 +523,7 @@ function attachAdultIdentity(doc, win) {
         status.textContent = "Your adult account is linked to Yggdrasil.";
       } else if (!write && data?.ok && data.state === "eligible" && data.challenge) {
         challenge = data.challenge;
-        status.textContent = "Link this account to a permanent identity. This does not enroll children or grant app access.";
+        status.textContent = "Your account is eligible. Review the link before you decide.";
         enroll.hidden = false;
       } else throw Error();
     } catch {
@@ -528,7 +534,20 @@ function attachAdultIdentity(doc, win) {
       if (current === generation) check.disabled = false;
     }
   }
-  enroll.addEventListener("click", () => observe(true));
+  // Only an explicit confirmation may consume the session-bound challenge.
+  enroll.addEventListener("click", () => {
+    if (!challenge || check.disabled) return;
+    enroll.hidden = true;
+    consent.hidden = false;
+    cancel.focus();
+  });
+  cancel.addEventListener("click", () => {
+    clear();
+    check.focus();
+  });
+  accept.addEventListener("click", () => {
+    if (!consent.hidden) void observe(true);
+  });
   check.addEventListener("click", () => observe(false));
   win.addEventListener("pagehide", clear);
   doc.addEventListener("visibilitychange", () => {
@@ -538,3 +557,42 @@ function attachAdultIdentity(doc, win) {
   void observe(false);
 }
 if (typeof document !== "undefined") attachAdultIdentity(document, window);
+
+// The hearth is a local pause. Keep only a step number in this closure.
+// No journal, analytics, network calls or timers. Leaving resets the scene.
+export function attachHearth(doc) {
+  const dialog = doc.getElementById("pause-room");
+  const sit = doc.getElementById("sit");
+  if (!dialog || !sit) return;
+  if (typeof dialog.showModal !== "function") {
+    sit.hidden = true;
+    return;
+  }
+  const prompt = doc.getElementById("pause-prompt");
+  const next = doc.getElementById("pause-next");
+  const steps = [
+    "Baku stirs beside the fire. Take a breath. What’s still weighing on you after today?",
+    "Picture the smoke curling up through the branches. What can you leave here for tonight?",
+    "The embers settle. What’s one small thing you want to try next time you step onto the ice?"
+  ];
+  let step = 0;
+  function render() {
+    prompt.textContent = steps[step];
+    next.textContent = step === steps.length - 1 ? "Return to your workshop" : "Continue";
+  }
+  sit.addEventListener("click", () => {
+    step = 0;
+    render();
+    dialog.showModal();
+  });
+  next.addEventListener("click", () => {
+    if (step === steps.length - 1) return dialog.close();
+    step++;
+    render();
+  });
+  doc.addEventListener("visibilitychange", () => {
+    if (doc.visibilityState === "hidden" && dialog.open) dialog.close();
+  });
+}
+
+if (typeof document !== "undefined") attachHearth(document);

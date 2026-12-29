@@ -85,3 +85,36 @@ footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .7
 .front-door-form a, .front-door-continue { color: var(--gold); font-weight: 650; }
 .front-door-continue { display: inline-block; margin-top: 1rem; }
 .front-door-error { color: #ffbdac; margin: .85rem 0 0; }
+
+/* Saikujō only. Keep a readable caption even when the illustration is offline. */
+.arrival, .account-tools { display:flex; align-items:center; gap:1rem; justify-content:space-between; }
+.arrival { margin-bottom:1.5rem; flex-wrap:wrap; }
+.arrival h1 { font-size:clamp(1.85rem,4vw,2.65rem); }
+.account-tools { color:#b8d4cf; font-size:.82rem; }
+.account-tools button, .leave, #identity-check { background:transparent; border-color:#617977; color:var(--ink); }
+.hearth { margin:0; position:relative; border-radius:1rem; overflow:hidden; background:#10252b; border:1px solid #49605c; }
+.hearth img { display:block; width:100%; height:auto; }
+.hearth figcaption { position:absolute; inset:0; display:flex; flex-direction:column; align-items:start; justify-content:end; padding:clamp(1.25rem,4vw,2.5rem); background:linear-gradient(20deg,#051013 3%,#07151af5 14%,transparent 49%); }
+.hearth h2, #pause-title { font:normal clamp(2rem,5vw,3.4rem)/1.1 Georgia,serif; margin-bottom:.5rem; }
+.hearth figcaption p:not(.eyebrow) { max-width:17rem; text-shadow:0 1px 5px black; }
+#sit span { margin-left:1.5rem; }
+.roots article { padding:1.3rem; display:flex; flex-direction:column; border-top:2px solid #bda575; }
+.roots article:nth-child(2) { border-top-color:#6cb6b0; }
+.roots article:last-child { border-top-color:#a497c4; }
+.roots article .eyebrow { font-size:.64rem; color:var(--gold); }
+.roots h3 { font:normal 1.45rem Georgia,serif; margin:.65rem 0; }
+.roots a { margin-top:auto; padding-top:1rem; font-size:.9rem; font-weight:bold; color:#ace3de; text-underline-offset:4px; }
+#identity-panel:not([hidden]) + .enrollment-held { display:none; }
+#identity-panel button { margin-top:.7rem; }
+#pause-room { width:min(92%,29rem); border:1px solid #b0915f; border-radius:1rem; padding:1.6rem; background:radial-gradient(ellipse at top left,#2c4547,#0c1c21 80%); color:var(--ink); }
+#pause-room::backdrop { background:#021014bc; }
+#pause-room form { display:flex; justify-content:flex-end; margin-bottom:1rem; }
+#pause-title { font-size:2rem; }
+#pause-prompt { min-height:6em; }
+@media (max-width:800px) {
+  .account-tools { width:100%; }
+  .hearth img { height:clamp(13rem,53vw,23rem); object-fit:cover; object-position:68% center; }
+  .hearth figcaption { position:relative; background:none; }
+  .hearth figcaption p:not(.eyebrow) { max-width:none; }
+  .account-grid.roots { grid-template-columns:1fr; }
+}

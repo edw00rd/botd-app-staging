@@ -441,3 +441,83 @@ test("staging retains shared assurance across the release gate", async () => {
    assert(calls.every(p=>["/auth/v1/user","/rest/v1/rpc/fenrir_playbook_assurance"].includes(p)));
   },{assurance:pending});
 });
+
+test("verified workshop keeps the hearth separate from optional adult enrollment", async () => {
+  await withProvider(async calls => {
+    for (const flag of ["0", "1"]) {
+      const config = {...env, FENRIR_ADULT_IDENTITY_REVIEW:flag, FENRIR_SIGNUP_REVIEW:"0"};
+      const page = await route("/saikujo", {cookie:access, config});
+      assert.equal(page.status, 200);
+      const html = await page.text();
+      assert.match(html, /id="pause-room"/);
+      assert.match(html, /id="identity-consent" hidden/);
+      assert.equal(html.includes('id="identity-panel" hidden'), flag === "0");
+      assert.ok(!html.includes('data-enabled="1"'));
+      assert.ok(!html.includes(user.id));
+    }
+    assert.ok(!calls.some(path => path.includes("yggdrasil")));
+  });
+  const denied = await route("/saikujo");
+  assert.equal(denied.status, 303);
+  assert.equal(await denied.text(), "");
+});
+
+test("the hearth can be dismissed, replayed, or left without writing data", async () => {
+  const {attachHearth} = await import("../public/command-center.js");
+  const events = {};
+  const element = id => ({addEventListener(type, fn) {events[id+type] = fn;}});
+  const dialog = {...element("room"), showModal(){this.open=true;}, close(){this.open=false;}};
+  const fields = {"pause-room":dialog, sit:element("sit"), "pause-next":element("next"), "pause-prompt":{}};
+  const doc = {...element("doc"),getElementById:id=>fields[id]};
+  attachHearth(doc);
+  events.sitclick();
+  const start = fields["pause-prompt"].textContent;
+  assert.match(start, /Baku/);
+  events.nextclick();
+  assert.notEqual(fields["pause-prompt"].textContent,start);
+  doc.visibilityState="hidden";
+  events.docvisibilitychange();
+  assert.equal(dialog.open,false);
+  events.sitclick();
+  assert.equal(fields["pause-prompt"].textContent,start);
+  for (let i=0;i<3;i++) events.nextclick();
+  assert.equal(dialog.open,false);
+});
+
+test("adult link requires review and confirmation, cancels stale consent and never retries an uncertain write", async () => {
+  const {attachAdultIdentity} = await import("../public/command-center.js");
+  const fields={}, events={}, calls=[];
+  for (const key of ["identity-panel","identity-state","identity-enroll","identity-check",
+    "identity-consent","identity-accept","identity-cancel","saikujo-signout"]) {
+    fields[key] = {focus(){},addEventListener(type,fn){events[key+type]=fn;}};
+  }
+  const doc = {getElementById:id=>fields[id],addEventListener(type,fn){events[type]=fn;}};
+  const win = {addEventListener(){},async fetch(path, options) {
+    calls.push(options.method);
+    if (options.method==="POST") throw Error("synthetic interruption");
+    return Response.json({ok:true,state:"eligible",challenge:user.id});
+  }};
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  attachAdultIdentity(doc,win);
+  await settle();
+  events["identity-enrollclick"]();
+  events["identity-cancelclick"]();
+  events["identity-acceptclick"]();
+  assert.deepEqual(calls,["GET"]);
+  events["identity-checkclick"]();
+  await settle();
+  events["identity-enrollclick"]();
+  doc.visibilityState="hidden";
+  events.visibilitychange();
+  events["identity-acceptclick"]();
+  assert.deepEqual(calls,["GET","GET"]);
+  doc.visibilityState="visible";
+  events.visibilitychange();
+  await settle();
+  events["identity-enrollclick"]();
+  events["identity-acceptclick"]();
+  events["identity-acceptclick"]();
+  await settle();
+  assert.deepEqual(calls,["GET","GET","GET","POST"]);
+  assert.match(fields["identity-state"].textContent,/could not be confirmed/);
+});

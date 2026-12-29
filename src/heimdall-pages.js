@@ -9,8 +9,8 @@ const head = title => `<!doctype html>
   <meta name="robots" content="noindex,nofollow">
   <meta name="referrer" content="no-referrer">
   <title>${title} · B.O.T.D. Hockey</title>
-  <link rel="stylesheet" href="/command-center.css?v=private-profile.1">
-  <script type="module" src="/command-center.js?v=private-profile.1"></script>
+  <link rel="stylesheet" href="/command-center.css?v=roots.1">
+  <script type="module" src="/command-center.js?v=roots.1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -53,13 +53,36 @@ export const HEIMDALL_HTML = head("Heimdall") + `
 </section>` + foot;
 
 export const SAIKUJO_HTML = head("Saikujō") + `
-<section class="hero" aria-labelledby="page-title">
-  <p class="eyebrow">BIFRÖST · YOUR WORKSHOP</p>
-  <h1 id="page-title">Welcome to your Saikujō</h1>
-  <p class="lead">Heimdall has verified your sign-in.</p>
-  <button id="saikujo-signout" type="button">Sign out</button>
+<section class="sanctuary" aria-labelledby="page-title">
+  <div class="arrival">
+    <div>
+      <p class="eyebrow">BIFRÖST &nbsp; / &nbsp; YOUR WORKSHOP</p>
+      <h1 id="page-title">Welcome to your Saikujō</h1>
+    </div>
+    <div class="account-tools">
+      <span>Heimdall has verified your sign-in.</span>
+      <button id="saikujo-signout" type="button">Sign out</button>
+    </div>
+  </div>
   <p id="saikujo-status" class="notice" role="status" aria-live="polite"></p>
-  <noscript><p>JavaScript is required to sign out here. <a href="/">Open existing account controls</a>.</p></noscript>
+  <noscript>JavaScript is required to sign out here. <a href="/">Open existing account controls</a>.</noscript>
+  <figure class="hearth">
+    <img src="/baku-hearth-v1.webp" alt="Baku sleeps beside a fire in the roots of Yggdrasil, under a moonlit canopy." width="1942" height="809">
+    <figcaption>
+      <p class="eyebrow">THE ROOTS OF YGGDRASIL</p>
+      <h2>Baku’s hearth</h2>
+      <p>Keep the lesson. Leave the weight by the fire.</p>
+      <button type="button" id="sit" aria-haspopup="dialog">Sit with Baku <span aria-hidden="true">↗</span></button>
+    </figcaption>
+  </figure>
+  <dialog id="pause-room" aria-labelledby="pause-title" aria-describedby="pause-prompt">
+    <form method="dialog"><button class="leave" autofocus>Close</button></form>
+    <p class="eyebrow">BAKU’S HEARTH</p>
+    <h2 id="pause-title">A quiet moment</h2>
+    <p id="pause-prompt" aria-live="polite" aria-atomic="true"></p>
+    <button type="button" id="pause-next">Continue</button>
+    <p class="notice">No typing. Nothing is recorded.</p>
+  </dialog>
 </section>
 <section id="private-profile" hidden aria-labelledby="profile-title">
   <h2 id="profile-title" class="section-title">My profile</h2>
@@ -84,15 +107,34 @@ export const SAIKUJO_HTML = head("Saikujō") + `
 </section>
 <section aria-labelledby="workshop-title">
   <h2 id="workshop-title" class="section-title">Your workshop</h2>
-  <div class="account-grid">
-    <article id="identity-panel" hidden>
+  <div class="account-grid roots">
+    <article>
+      <p class="eyebrow">IDENTITY</p>
       <h3>Yggdrasil</h3>
-      <p id="identity-state" role="status">Checking your identity…</p>
-      <button type="button" id="identity-enroll" hidden>Link my adult account</button>
-      <button type="button" id="identity-check">Check enrollment</button>
+      <div id="identity-panel" hidden>
+        <p id="identity-state" role="status">Checking your identity…</p>
+        <button type="button" id="identity-enroll" hidden>Review link</button>
+        <div id="identity-consent" hidden>
+          <p>This permanently links your signed-in adult account to Yggdrasil. Children, family access and subscriptions stay separate.</p>
+          <button type="button" id="identity-accept">Link my adult account</button>
+          <button type="button" id="identity-cancel">Cancel</button>
+        </div>
+        <button type="button" id="identity-check">Check enrollment</button>
+      </div>
+      <p class="enrollment-held">Adult linking is closed. Your sign-in still works.</p>
     </article>
-    <article><h3>Academy</h3><p>Training access not connected.</p></article>
-    <article><h3>Playbook Studio</h3><p>Coaching access not connected.</p></article>
+    <article>
+      <p class="eyebrow">TRAINING</p>
+      <h3>Academy</h3>
+      <p>Training access not connected here. Academy checks its own sign-in.</p>
+      <a href="https://academy.botdhockey.com/" referrerpolicy="no-referrer">Open Academy ↗</a>
+    </article>
+    <article>
+      <p class="eyebrow">COACHING</p>
+      <h3>Playbook Studio</h3>
+      <p>Studio checks your device and coaching access when you enter.</p>
+      <a href="/">Open Playbook Studio →</a>
+    </article>
   </div>
 </section>` + foot;
 
