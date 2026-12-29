@@ -572,7 +572,7 @@ export function attachHearth(doc) {
   const next = doc.getElementById("pause-next");
   const steps = [
     "Baku stirs beside the fire. Take a breath. What’s still weighing on you after today?",
-    "Picture the smoke curling up through the branches. What can you leave here for tonight?",
+    "Picture the smoke curling up through the branches. What can you leave here tonight?",
     "The embers settle. What’s one small thing you want to try next time you step onto the ice?"
   ];
   let step = 0;
