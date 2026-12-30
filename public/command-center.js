@@ -286,12 +286,83 @@ export function attachSessionCheck(document, fetchSession, window) {
   if (enter) void checkCurrent();
 }
 
+// Keep the review in memory for this visible workshop only. Once the user
+// submits, a lost response requires reconciliation before another attempt.
+export function attachFamilyReview(doc, send, win) {
+  const get = id => doc.getElementById(id);
+  const panel = get("family-review");
+  if (!panel || panel.hidden) return;
+  const preview = get("family-preview");
+  const confirm = get("family-confirm");
+  const cancel = get("family-cancel");
+  const list = get("family-names");
+  const status = get("family-result");
+  let generation = 0;
+  let review = null;
+  let submitted = false;
+  function reset() {
+    generation++;
+    review = null;
+    list.replaceChildren();
+    cancel.hidden = confirm.hidden = true;
+    preview.disabled = submitted;
+    status.textContent = submitted ? "Check enrollment status before trying again." : "";
+  }
+  async function run(action) {
+    const write = action === "confirm";
+    if (submitted || doc.visibilityState === "hidden" ||
+        (write ? !review : preview.disabled)) return;
+    const payload = write ? {action, review} : {action};
+    submitted = write;
+    reset();
+    const current = generation;
+    preview.disabled = true;
+    status.textContent = write ? "Submitting your family…" : "Checking profiles…";
+    try {
+      const response = await send("/api/bifrost/family", {
+        method:"POST", cache:"no-store", credentials:"same-origin", redirect:"error",
+        headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)
+      });
+      const data = response.ok ? await response.json() : null;
+      if (current !== generation) return;
+      if (write && data?.state === "pending-review") {
+        status.textContent = "Profiles linked. Guardian verification is pending.";
+        return;
+      }
+      if (!write && data?.state === "review" && typeof data.review === "string" &&
+          /^[a-f0-9]{64}$/.test(data.review) && Array.isArray(data.names) &&
+          data.names.length === 3 && data.names.every(n => typeof n === "string" && n.trim())) {
+        for (const name of data.names) {
+          const item = doc.createElement("li");
+          item.textContent = name;
+          list.append(item);
+        }
+        review = data.review;
+        confirm.hidden = cancel.hidden = false;
+        status.textContent = "Only continue if all three profiles are yours to manage.";
+        return;
+      }
+    } catch { /* Do not surface provider errors or repeat the request. */ }
+    if (current !== generation) return;
+    reset();
+    if (!submitted) status.textContent = "Family review is unavailable. Check your sign-in.";
+  }
+  preview.addEventListener("click", () => run("preview"));
+  confirm.addEventListener("click", () => run("confirm"));
+  cancel.addEventListener("click", reset);
+  doc.addEventListener("visibilitychange", reset);
+  win.addEventListener("pagehide", reset);
+  get("saikujo-signout").addEventListener("click", reset);
+  return reset;
+}
+
 /** Use the existing sign-out endpoint; never fabricate successful logout. */
 export function attachSaikujo(document, fetchSession, window) {
   const workshop = document.getElementById("saikujo-signout");
   const button = workshop || document.getElementById("clear-session");
   const status = document.getElementById(workshop ? "saikujo-status" : "session-status");
   if (!button || !status) return;
+  const clearFamily = workshop && attachFamilyReview(document, fetchSession, window);
   let busy = false;
   const link = workshop && document.getElementById("identity-panel")?.hidden
     ? document.getElementById("link-status") : null;
@@ -306,6 +377,7 @@ export function attachSaikujo(document, fetchSession, window) {
     if (studio) studio.href = linked ? "/api/bifrost/launch/studio" : "/";
   }
   function clearLink() {
+    if (clearFamily) clearFamily();
     selectLaunchRoutes(false);
     revision++;
     if (link) link.textContent = "Checking your account link…";
