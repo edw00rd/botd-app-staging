@@ -10,7 +10,7 @@ const head = title => `<!doctype html>
   <meta name="referrer" content="no-referrer">
   <title>${title} · B.O.T.D. Hockey</title>
   <link rel="stylesheet" href="/command-center.css?v=roots.1">
-  <script type="module" src="/command-center.js?v=bridge.1"></script>
+  <script type="module" src="/command-center.js?v=family.1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -124,6 +124,15 @@ export const SAIKUJO_HTML = head("Saikujō") + `
       <div class="enrollment-held">
         <p id="link-status" role="status">Checking your account link…</p>
         <p>New adult links are closed.</p>
+        <section id="family-review" hidden>
+          <h4>Link your Academy family</h4>
+          <p>Check all three profiles before linking them to Yggdrasil. Each relationship will need verification. This creates no passwords or new access.</p>
+          <button type="button" id="family-preview">Review profiles</button>
+          <ul id="family-names"></ul>
+          <button type="button" id="family-confirm" hidden>Link these three profiles</button>
+          <button type="button" id="family-cancel" hidden>Cancel</button>
+          <p id="family-result" role="status"></p>
+        </section>
       </div>
     </article>
     <article>
