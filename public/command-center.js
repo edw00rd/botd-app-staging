@@ -297,7 +297,16 @@ export function attachSaikujo(document, fetchSession, window) {
     ? document.getElementById("link-status") : null;
   // Discard a late answer after sign-out or a change of tab/account.
   let revision = 0;
+  // Restore direct navigation on account changes. A positive link only
+  // selects the route. The Worker rechecks the current session on click.
+  function selectLaunchRoutes(linked) {
+    const academy = document.getElementById("launch-academy");
+    const studio = document.getElementById("launch-studio");
+    if (academy) academy.href = linked ? "/api/bifrost/launch/academy" : "https://academy.botdhockey.com/";
+    if (studio) studio.href = linked ? "/api/bifrost/launch/studio" : "/";
+  }
   function clearLink() {
+    selectLaunchRoutes(false);
     revision++;
     if (link) link.textContent = "Checking your account link…";
   }
@@ -311,7 +320,9 @@ export function attachSaikujo(document, fetchSession, window) {
       });
       linked = response.ok && (await response.json())?.state === "linked";
     } catch { /* A failed lookup says nothing about whether a link exists. */ }
-    if (current === revision) link.textContent = linked
+    if (current !== revision) return;
+    selectLaunchRoutes(linked);
+    link.textContent = linked
       ? "Your adult account is linked to Yggdrasil."
       : "We couldn’t confirm your link. Reload to check again.";
   }
