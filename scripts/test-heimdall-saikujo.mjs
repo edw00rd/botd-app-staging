@@ -47,6 +47,7 @@ async function withProvider(callback, options={}) {
     if (u.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
       return options.unavailable ? Response.json({}, {status:503}) : Response.json(options.assurance ?? good);
     }
+    if (u.pathname === "/rest/v1/rpc/academy_account_session_valid" && options.academy) return options.academy(init);
     if (u.pathname === "/rest/v1/rpc/yggdrasil_adult_identity" && options.registry) return options.registry(init);
     if (u.pathname === "/rest/v1/rpc/yggdrasil_my_profile" && options.profile) return options.profile(init);
     if (u.pathname === "/auth/v1/logout") return new Response(null, {status:204});
@@ -97,7 +98,7 @@ test("verified session enters on GET and HEAD; no user data, role or entitlement
     const r=await route("/saikujo",{cookie:access});
     assert.equal(r.status,200); assert.match(r.headers.get("Cache-Control"),/no-store/);
     const html=await r.text(); assert.match(html,/Welcome to your Saikujō/);
-    assert.match(html,/Training access not connected/);
+    assert.match(html,/A separate sign-in is still required/);
     for (const secret of [user.id,user.email,"fixture-access"]) assert.ok(!html.includes(secret));
     const head=await route("/saikujo.html",{cookie:access,method:"HEAD"});
     assert.equal(head.status,200); assert.equal(await head.text(),"");
@@ -568,4 +569,60 @@ test("adult link requires review and confirmation, cancels stale consent and nev
   await settle();
   assert.deepEqual(calls,["GET","GET","GET","POST"]);
   assert.match(fields["identity-state"].textContent,/could not be confirmed/);
+});
+
+test("Bifröst launches only fixed destinations after fresh linked checks", async () => {
+  const registry = () => Response.json({state:"linked"});
+  const academy = init => {
+    assert.equal(init.headers.get("Authorization"), "Bearer fixture-access");
+    assert.deepEqual(JSON.parse(init.body), {});
+    return Response.json(true);
+  };
+  for (const [app, target] of [["academy","https://academy.botdhockey.com/family.html?mode=choose"],["studio","/"]]) {
+    const path = "/api/bifrost/launch/" + app;
+    await withProvider(async calls => {
+      const r = await route(path + "?next=https://example.invalid&actor=ignored", {cookie:access});
+      assert.equal(r.status,303);
+      assert.equal(r.headers.get("Location"),target);
+      assert.match(r.headers.get("Cache-Control"),/no-store/);
+      assert.equal(await r.text(),"");
+      assert.equal(calls.filter(p => p.includes("yggdrasil")).length,1);
+      assert.equal(calls.filter(p => p.includes("academy_account")).length,app === "academy" ? 1 : 0);
+    }, {registry,academy});
+    await withProvider(async calls => {
+      assert.equal((await route(path)).status,401);
+      assert.equal((await route(path,{cookie:access})).status,403);
+      assert.equal((await route(path,{cookie:access,config:{...env,FENRIR_BIFROST_FRONT_DOOR_REVIEW:"0"}})).status,404);
+      assert.ok(!calls.some(p => p.includes("yggdrasil") || p.includes("academy_account")));
+    }, {assurance:pending});
+    await withProvider(async calls => {
+      assert.equal((await route(path,{cookie:access})).headers.get("Location"),"/saikujo");
+      assert.ok(!calls.some(p => p.includes("academy_account")));
+    }, {registry:() => Response.json({state:"eligible"})});
+  }
+  for (const value of [false, "true", {verified:true}]) {
+    await withProvider(async () => {
+      const r = await route("/api/bifrost/launch/academy",{cookie:access});
+      assert.equal(r.headers.get("Location"),"/heimdall");
+    }, {registry, academy:() => Response.json(value)});
+  }
+});
+
+test("linked navigation returns to direct links when the workshop is hidden", async () => {
+  const elements = {
+    "identity-panel":{hidden:true}, "link-status":{}, "saikujo-status":{},
+    "saikujo-signout":{addEventListener(){}}, "launch-academy":{}, "launch-studio":{}
+  };
+  const events = {};
+  const doc = {visibilityState:"visible", getElementById:id => elements[id],
+    addEventListener:(key,callback) => events[key] = callback};
+  attachSaikujo(doc, async () => Response.json({state:"linked"}), {addEventListener(){}});
+  await new Promise(resolve => setImmediate(resolve));
+  for (const app of ["academy","studio"]) {
+    assert.equal(elements["launch-"+app].href, "/api/bifrost/launch/"+app);
+  }
+  doc.visibilityState = "hidden";
+  events.visibilitychange();
+  assert.equal(elements["launch-academy"].href,"https://academy.botdhockey.com/");
+  assert.equal(elements["launch-studio"].href,"/");
 });
