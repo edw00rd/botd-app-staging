@@ -212,6 +212,10 @@ async function routeApiRequest(request, env, ctx, path) {
     case "GET /api/bifrost/profile":
     case "POST /api/bifrost/profile":
       return handleMyProfile(request, env);
+    case "GET /api/bifrost/launch/academy":
+      return handleLinkStatus(request, env, "academy");
+    case "GET /api/bifrost/launch/studio":
+      return handleLinkStatus(request, env, "studio");
     case "GET /api/bifrost/link-status":
       return handleLinkStatus(request, env);
     case "GET /api/bifrost/identity":
@@ -647,7 +651,7 @@ async function handleHeimdallPage(request, env, path) {
  * A null challenge selects the registry's observation path. Never forward a
  * challenge or accept an actor from the browser, even during a future pilot.
  */
-async function handleLinkStatus(request, env) {
+async function handleLinkStatus(request, env, launch = null) {
   if (!bifrostFrontDoorEnabled(env)) throw new AppError(404, "not_found", "Not found.");
   const cookies = parseCookies(request.headers.get("Cookie") || "");
   if (cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]) {
@@ -659,8 +663,23 @@ async function handleLinkStatus(request, env) {
     const result = await supabaseAuthRequest(env, "/rest/v1/rpc/yggdrasil_adult_identity", {
       method:"POST", accessToken:session.accessToken, body:{p_challenge:null}, allowAuthFailure:true
     });
-    if (result.response.ok && result.data?.state === "linked") return reply("linked", 200);
+    if (result.response.ok && result.data?.state === "linked") {
+      // Fixed destinations only. Never transfer credentials, person IDs or
+      // roles across origins. Studio retains its device and license checks.
+      if (launch === "studio") return redirectResponse("/", session.cookieHeaders);
+      if (launch === "academy") {
+        // Test the same caller against Academy's account boundary. The
+        // destination still verifies its own account and selected athlete.
+        const entry = await supabaseAuthRequest(env, "/rest/v1/rpc/academy_account_session_valid", {
+          method:"POST", accessToken:session.accessToken, body:{}, allowAuthFailure:true
+        });
+        if (!entry.response.ok || entry.data !== true) return redirectResponse("/heimdall", session.cookieHeaders);
+        return redirectResponse("https://academy.botdhockey.com/family.html?mode=choose", session.cookieHeaders);
+      }
+      return reply("linked", 200);
+    }
   } catch { /* Keep the workshop usable when the registry cannot answer. */ }
+  if (launch) return redirectResponse("/saikujo", session.cookieHeaders);
   return reply("unconfirmed", 503);
 }
 
