@@ -10,7 +10,7 @@ const head = title => `<!doctype html>
   <meta name="referrer" content="no-referrer">
   <title>${title} · B.O.T.D. Hockey</title>
   <link rel="stylesheet" href="/command-center.css?v=roots.1">
-  <script type="module" src="/command-center.js?v=roots.2"></script>
+  <script type="module" src="/command-center.js?v=bridge.1"></script>
 </head>
 <body>
 <header class="topbar">
@@ -129,14 +129,14 @@ export const SAIKUJO_HTML = head("Saikujō") + `
     <article>
       <p class="eyebrow">TRAINING</p>
       <h3>Academy</h3>
-      <p>Training access not connected here. Academy checks its own sign-in.</p>
-      <a href="https://academy.botdhockey.com/" referrerpolicy="no-referrer">Open Academy ↗</a>
+      <p>Choose a profile in Academy. A separate sign-in is still required.</p>
+      <a id="launch-academy" href="https://academy.botdhockey.com/" referrerpolicy="no-referrer">Open Academy ↗</a>
     </article>
     <article>
       <p class="eyebrow">COACHING</p>
       <h3>Playbook Studio</h3>
       <p>Studio checks your device and coaching access when you enter.</p>
-      <a href="/">Open Playbook Studio →</a>
+      <a id="launch-studio" href="/">Open Playbook Studio →</a>
     </article>
   </div>
 </section>` + foot;
