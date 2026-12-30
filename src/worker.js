@@ -216,6 +216,8 @@ async function routeApiRequest(request, env, ctx, path) {
       return handleLinkStatus(request, env, "academy");
     case "GET /api/bifrost/launch/studio":
       return handleLinkStatus(request, env, "studio");
+    case "POST /api/bifrost/family":
+      return handleFamilyReview(request, env);
     case "GET /api/bifrost/link-status":
       return handleLinkStatus(request, env);
     case "GET /api/bifrost/identity":
@@ -640,10 +642,72 @@ async function handleHeimdallPage(request, env, path) {
   if (entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1" && env.FENRIR_PRIVATE_PROFILE_REVIEW === "1") {
     page = page.replace('id="private-profile"', 'id="private-profile" data-enabled="1"');
   }
+  if (entering && env.FENRIR_FAMILY_REVIEW === "1") {
+    page = page.replace('id="family-review" hidden', 'id="family-review"');
+  }
   if (!signupAtGateEnabled(env)) {
     page = page.replace('<a href="/heimdall/register">Create an adult account</a>', "");
   }
   return new Response(request.method === "HEAD" ? null : page, { headers });
+}
+
+/**
+ * The operator separately verifies the exact roster before issuing a permit.
+ * This UI check detects changed sessions and roster edits. It grants no rights.
+ * The signed enrollment RPC independently locks and validates the permit.
+ */
+async function handleFamilyReview(request, env) {
+  if (!bifrostFrontDoorEnabled(env) || env.FENRIR_FAMILY_REVIEW !== "1") {
+    throw new AppError(404, "not_found", "Not found.");
+  }
+  const cookies = parseCookies(request.headers.get("Cookie") || "");
+  if (cookies[RECOVERY_COOKIE] || cookies[SHARED_RECOVERY_COOKIE]) {
+    throw new AppError(403, "recovery_active", "Finish recovery first.");
+  }
+  if (request.headers.get("Origin") !== getAppUrl(env) || new URL(request.url).search ||
+      request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    throw new AppError(400, "invalid_request", "Use your workshop.");
+  }
+  const body = await readJson(request);
+  const preview = body.action === "preview" && Object.keys(body).length === 1;
+  if (!preview && !(body.action === "confirm" && Object.keys(body).length === 2 &&
+      typeof body.review === "string" && /^[a-f0-9]{64}$/.test(body.review))) {
+    throw new AppError(400, "invalid_review", "Review your family again.");
+  }
+  const session = await requireSession(request, env);
+  const sid = authSessionId(session);
+  const reply = (payload, status=200) => jsonResponseWithCookies(payload, status, session.cookieHeaders);
+  const unavailable = () => reply({state:"unavailable"},403);
+  const rpc = (name, params={}) => supabaseAuthRequest(env, "/rest/v1/rpc/" + name, {
+    method:"POST", accessToken:session.accessToken, body:params, allowAuthFailure:true
+  });
+  const link = await rpc("yggdrasil_adult_identity", {p_challenge:null});
+  if (!link.response.ok || link.data?.state !== "linked") return unavailable();
+  const result = await rpc("academy_family_list_profiles");
+  if (!result.response.ok || !Array.isArray(result.data)) return unavailable();
+  const roster = result.data.filter(row => row?.profile_kind === "dependent");
+  if (roster.length !== 3 || roster.some(row => !isUuid(row.id) ||
+      typeof row.display_name !== "string" || !row.display_name.trim()) ||
+      new Set(roster.map(row => row.id)).size !== 3) return unavailable();
+  roster.sort((a,b) => a.id.localeCompare(b.id));
+  const names = roster.map(row => row.display_name.trim());
+  if (new Set(names.map(name => name.toLowerCase())).size !== 3) return unavailable();
+
+  // Only names and a comparison digest reach the verified guardian. No
+  // identifiers, tokens, credentials or browser-selected athlete arguments.
+  const binding = JSON.stringify([session.user.id, sid, roster.map(row => row.id), names]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding));
+  const review = Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2,"0")).join("");
+  if (preview) return reply({state:"review", names, review});
+  if (review !== body.review) return reply({state:"changed"},409);
+  // Never retry an ambiguous write. Only the exact success sentinel is safe.
+  try {
+    const enrollment = await rpc("yggdrasil_enroll_pilot");
+    if (enrollment.response.ok && enrollment.data === "pending-review") {
+      return reply({state:"pending-review"});
+    }
+  } catch { /* A lost response may follow a committed transaction. */ }
+  return reply({state:"check-required"},503);
 }
 
 /**
