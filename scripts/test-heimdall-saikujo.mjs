@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { test } from "node:test";
-import { attachSessionCheck, attachSaikujo } from "../public/command-center.js";
+import { attachSessionCheck, attachSaikujo, attachFamilyReview } from "../public/command-center.js";
 
 const source = new URL("../src/worker.js", import.meta.url);
 const fixtureModule = new URL("../src/.heimdall-test-" + process.pid + ".mjs", import.meta.url);
@@ -47,6 +47,8 @@ async function withProvider(callback, options={}) {
     if (u.pathname === "/rest/v1/rpc/fenrir_playbook_assurance") {
       return options.unavailable ? Response.json({}, {status:503}) : Response.json(options.assurance ?? good);
     }
+    if (u.pathname === "/rest/v1/rpc/academy_family_list_profiles" && options.roster) return options.roster(init);
+    if (u.pathname === "/rest/v1/rpc/yggdrasil_enroll_pilot" && options.enroll) return options.enroll(init);
     if (u.pathname === "/rest/v1/rpc/academy_account_session_valid" && options.academy) return options.academy(init);
     if (u.pathname === "/rest/v1/rpc/yggdrasil_adult_identity" && options.registry) return options.registry(init);
     if (u.pathname === "/rest/v1/rpc/yggdrasil_my_profile" && options.profile) return options.profile(init);
@@ -625,4 +627,124 @@ test("linked navigation returns to direct links when the workshop is hidden", as
   events.visibilitychange();
   assert.equal(elements["launch-academy"].href,"https://academy.botdhockey.com/");
   assert.equal(elements["launch-studio"].href,"/");
+});
+
+const familyConfig = {...env, FENRIR_FAMILY_REVIEW:"1"};
+const fixtureCookie = id => "__Host-botd_access=test." +
+  Buffer.from(JSON.stringify({session_id:id})).toString("base64url") + ".fixture";
+const familyCookie = fixtureCookie(crypto.randomUUID());
+const children = ["North","South","West"].map(display_name =>
+  ({id:crypto.randomUUID(),display_name,profile_kind:"dependent"}));
+const familyApi = {
+  registry:() => Response.json({state:"linked"}),
+  roster:() => Response.json(children),
+  enroll:() => Response.json("pending-review")
+};
+const familyRequest = (body, options={}) => route("/api/bifrost/family",{
+  config:familyConfig, method:"POST", body:JSON.stringify(body), cookie:familyCookie,
+  headers:{Origin:app,"Content-Type":"application/json"}, ...options
+});
+
+test("family pilot defaults closed and rejects origin, recovery and selector overrides", async () => {
+  await withProvider(async calls => {
+    const body = {action:"preview"};
+    assert.equal((await familyRequest(body,{config:env})).status,404);
+    assert.equal((await familyRequest(body,{headers:{"Content-Type":"application/json"}})).status,400);
+    assert.equal((await familyRequest(body,{cookie:familyCookie+"; __Host-botd_recovery=fixture"})).status,403);
+    assert.equal((await familyRequest({...body,athlete:children[0].id})).status,400);
+    assert.equal((await familyRequest({action:"confirm"})).status,400);
+    assert.equal((await familyRequest(body,{cookie:""})).status,401);
+    assert.ok(!calls.some(p => p.includes("yggdrasil") || p.includes("family_list")));
+  },familyApi);
+  for (const options of [{assurance:pending},{registry:() => Response.json({state:"eligible"})}]) {
+    await withProvider(async calls => {
+      assert.equal((await familyRequest({action:"preview"})).status,403);
+      assert.ok(!calls.some(p => p.includes("family_list") || p.includes("enroll_pilot")));
+    },{...familyApi,...options});
+  }
+});
+
+test("signed caller preview binds names, exact roster and session to one explicit submission", async () => {
+  let roster = children;
+  let written;
+  await withProvider(async calls => {
+    const html = await (await route("/saikujo",{cookie:familyCookie,config:familyConfig})).text();
+    assert.match(html,/id="family-review">/);
+    assert.match(await (await route("/saikujo",{cookie:familyCookie})).text(),/id="family-review" hidden/);
+    const result = await familyRequest({action:"preview"});
+    assert.match(result.headers.get("Cache-Control"),/no-store/);
+    const data = await result.json();
+    assert.deepEqual(Object.keys(data).sort(),["names","review","state"]);
+    assert.deepEqual(data.names.sort(),["North","South","West"]);
+    const body = {action:"confirm",review:data.review};
+    assert.equal((await familyRequest(body,{cookie:fixtureCookie(crypto.randomUUID())})).status,409);
+    roster = children.slice(1);
+    assert.equal((await familyRequest(body)).status,403);
+    roster = [{...children[0],id:crypto.randomUUID()},...children.slice(1)];
+    assert.equal((await familyRequest(body)).status,409);
+    roster = [{...children[0],display_name:"Different"},...children.slice(1)];
+    assert.equal((await familyRequest(body)).status,409);
+    assert.ok(!calls.some(p => p.includes("enroll_pilot")));
+    roster = [...children].reverse();
+    assert.deepEqual(await (await familyRequest(body)).json(),{state:"pending-review"});
+    assert.deepEqual(JSON.parse(written.body),{});
+    assert.equal(written.headers.get("Authorization"),"Bearer "+familyCookie.split("=")[1]);
+    assert.equal(calls.filter(p => p.includes("enroll_pilot")).length,1);
+  },{...familyApi,roster:() => Response.json(roster),enroll:init => {
+    written=init;
+    return Response.json("pending-review");
+  }});
+});
+
+test("ambiguous signed enrollment stops without a retry", async () => {
+  await withProvider(async calls => {
+    const {review} = await (await familyRequest({action:"preview"})).json();
+    const reply = await familyRequest({action:"confirm",review});
+    assert.equal(reply.status,503);
+    assert.deepEqual(await reply.json(),{state:"check-required"});
+    assert.equal(calls.filter(p => p.includes("enroll_pilot")).length,1);
+  },{...familyApi,enroll:() => {throw Error("lost");}});
+});
+
+test("guardian preview clears names, ignores late responses and prevents double submit", async () => {
+  const events = {};
+  const elems = {};
+  for (const id of ["family-review","family-preview","family-confirm","family-cancel","family-names","family-result","saikujo-signout"]) {
+    elems[id] = {addEventListener(type, fn){events[id+type]=fn;}};
+  }
+  const names = [];
+  elems["family-names"].replaceChildren = () => {names.length=0;};
+  elems["family-names"].append = item => names.push(item.textContent);
+  const doc = {getElementById:id=>elems[id], createElement:()=>({}),visibilityState:"visible",
+    addEventListener(type,fn){events[type]=fn;}};
+  const answer = () => Response.json({state:"review",review:"a".repeat(64),names:["A","B","C"]});
+  let finish;
+  let writes=0;
+  let previews=0;
+  const send = async (_,init) => {
+    if (JSON.parse(init.body).action === "preview") {
+      if (++previews === 1) return new Promise(resolve => {finish=resolve;});
+      return answer();
+    }
+    writes++;
+    throw Error("lost response");
+  };
+  attachFamilyReview(doc,send,doc);
+  const late=events["family-previewclick"]();
+  events.pagehide();
+  finish(answer());
+  await late;
+  assert.deepEqual(names,[]);
+  await events["family-previewclick"]();
+  assert.deepEqual(names,["A","B","C"]);
+  events["family-cancelclick"]();
+  assert.deepEqual(names,[]);
+  await events["family-confirmclick"]();
+  assert.equal(writes,0);
+  await events["family-previewclick"]();
+  await Promise.all([events["family-confirmclick"](),events["family-confirmclick"]()]);
+  assert.equal(writes,1);
+  assert.deepEqual(names,[]);
+  assert.match(elems["family-result"].textContent,/Check enrollment status/);
+  assert.equal(elems["family-preview"].disabled,true);
 });
