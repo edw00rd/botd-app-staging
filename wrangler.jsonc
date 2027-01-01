@@ -28,6 +28,15 @@
     "FENRIR_ADULT_IDENTITY_REVIEW": "0",
     "FENRIR_PRIVATE_PROFILE_REVIEW": "0",
     "APP_URL": "https://staging.botdhockey.com",
-    "SUPABASE_URL": "https://dolbsnodupgppvwnnlgd.supabase.co"
-  }
+    "SUPABASE_URL": "https://dolbsnodupgppvwnnlgd.supabase.co",
+    "MIMIR_LAB": "1",
+    "MIMIR_OWNER": "22af501c-3aac-4554-a2df-a5462137c393"
+  },
+  "d1_databases": [
+    {
+      "binding": "MIMIR_DB",
+      "database_name": "mimir-archive-lab-staging",
+      "database_id": "10221100-b22a-41e8-ae38-6269dd641867"
+    }
+  ]
 }

@@ -220,7 +220,9 @@ for(const html of [app,shell]){const scripts=[...html.matchAll(/<script>([\s\S]*
 for(const [mode,url,ref] of [['staging','https://staging.botdhockey.com','dolbsnodupgppvwnnlgd'],['production','https://app.botdhockey.com','stcobnlzdbkoakgvfaez']]) {
  const c=JSON.parse(read(mode==='staging'?'wrangler.jsonc':'wrangler.production.jsonc'));
  assert.equal(c.name,'botd-app-'+mode);assert.equal(c.main,'src/worker.js');assert.equal(c.workers_dev,false);assert.equal(c.preview_urls,false);assert.equal(c.keep_vars,true);
+ assert.deepEqual(c.d1_databases,mode==='staging'?[{"binding": "MIMIR_DB", "database_name": "mimir-archive-lab-staging", "database_id": "10221100-b22a-41e8-ae38-6269dd641867"}]:undefined);
  assert.deepEqual(c.vars,{...(mode==='staging'?{
+     "MIMIR_LAB":"1", "MIMIR_OWNER":"22af501c-3aac-4554-a2df-a5462137c393",
      "FENRIR_SHARED_AUTH_REVIEW": "1",
      "FENRIR_BIFROST_FRONT_DOOR_REVIEW": "1",
      "FENRIR_SIGNUP_REVIEW": "0",

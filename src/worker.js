@@ -117,6 +117,51 @@ async function routeRequest(request, env, ctx) {
     );
   }
 
+  if (path === "/saikujo/archive/unlock") {
+    const {enabled,origin}=await import("./relay.js");
+    if (request.method!=="GET" || url.origin!==origin || url.search || isLive(env) ||
+       !sharedAuthReview(env) || !bifrostFrontDoorEnabled(env) || !enabled(env))
+      return new Response(null,{status:404});
+    const parsed=parseCookies(request.headers.get("Cookie")||"");
+    if(parsed[RECOVERY_COOKIE]||parsed[SHARED_RECOVERY_COOKIE])return new Response(null,{status:403});
+    const session=await resolveSession(request,env);
+    if(!session||session.recovery||session.user.id!==env.MIMIR_OWNER)return new Response(null,{status:403});
+    const {unlock}=await import("./unlock.js");
+    const response=unlock(session.user.id,authSessionId(session));
+    appendCookies(response.headers,session.cookieHeaders);
+    return response;
+  }
+
+  if (path === "/saikujo/archive" || path.startsWith("/api/archive/")) {
+    if (isLive(env) || !bifrostFrontDoorEnabled(env) || env.MIMIR_LAB!=="1")
+      return new Response(null,{status:404});
+    // Only the dedicated machine Worker accepts agent traffic.
+    if (path === "/api/archive/agent") return new Response(null,{status:404});
+    const {archive}=await import("./relay.js");
+    let cookies=[];
+    const response=await archive(request,env,async()=>{
+      const parsed=parseCookies(request.headers.get("Cookie")||"");
+      if(parsed[RECOVERY_COOKIE]||parsed[SHARED_RECOVERY_COOKIE])return null;
+      const session=await resolveSession(request,env);
+      if(!session||session.recovery||session.user.id!==env.MIMIR_OWNER)return null;
+      const a=await reviewAssurance(session,env);
+      cookies=session.cookieHeaders;
+      return {id:session.user.id,sid:authSessionId(session),
+        mfa:a.state==="verified"&&a.aal2===true&&a.protected===true,fresh:a.fresh===true};
+    },async()=>{
+      const {html,script}=await import("./page.js");
+      const isPage=path==="/saikujo/archive";
+      return new Response(isPage?html:script,{headers:{"Cache-Control":"private, no-store",
+        "Content-Type":isPage?"text/html; charset=utf-8":"text/javascript; charset=utf-8"}});
+    });
+    const h=new Headers(response.headers);
+    h.set("Content-Security-Policy","frame-ancestors 'none'");
+    h.set("X-Content-Type-Options","nosniff");
+    h.set("Referrer-Policy","no-referrer");
+    appendCookies(h,cookies);
+    return new Response(response.body,{status:response.status,headers:h});
+  }
+
   // Bifröst Command Center is a staging-only navigation/status prototype.
   // The existing app routes and authentication handlers retain ownership.
   // Guard the direct asset names too: static assets are otherwise public.
@@ -604,7 +649,9 @@ async function inspectBifrostSession(request, env) {
   const assurance = await reviewAssurance(session, env);
   const state = assurance.state === "verified" ? "verified"
     : assurance.state === "mfa_pending" ? "mfa-pending" : "denied";
-  return { state, cookieHeaders: session.cookieHeaders };
+  // Internal only. The front-door JSON response explicitly selects state.
+  return { state, cookieHeaders: session.cookieHeaders,
+    archiveOwner: !session.recovery && session.user.id === env.MIMIR_OWNER };
 }
 
 /**
@@ -619,9 +666,11 @@ async function handleHeimdallPage(request, env, path) {
     return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   }
   let cookies = [];
+  let archiveOwner = false;
   if (entering) {
     const observation = await inspectBifrostSession(request, env);
     cookies = observation.cookieHeaders;
+    archiveOwner = observation.archiveOwner;
     if (observation.state !== "verified") return redirectResponse("/heimdall", cookies);
   }
   const headers = new Headers({
@@ -635,6 +684,16 @@ async function handleHeimdallPage(request, env, path) {
     ? html.replace('id="identity-panel" hidden', 'id="identity-panel"') : html;
   if (entering && env.FENRIR_ADULT_IDENTITY_REVIEW === "1" && env.FENRIR_PRIVATE_PROFILE_REVIEW === "1") {
     page = page.replace('id="private-profile"', 'id="private-profile" data-enabled="1"');
+  }
+  if (entering && archiveOwner && env.MIMIR_LAB === "1" && env.MIMIR_DB) {
+    const grid = '<div class="account-grid roots">';
+    page = page.replace(grid, grid + `
+      <article>
+        <p class="eyebrow">SYNTHETIC LAB</p>
+        <h3>Mímir · The Archive</h3>
+        <p>Review backup requests and check test recoveries. Authenticator required.</p>
+        <a href="/saikujo/archive/unlock">Open the Archive →</a>
+      </article>`);
   }
   if (!signupAtGateEnabled(env)) {
     page = page.replace('<a href="/heimdall/register">Create an adult account</a>', "");
